@@ -6,18 +6,18 @@ A dark-themed desktop app for Windows and Linux for [yt-dlp](https://github.com/
 
 ## Features
 
-- **Simple and advanced modes.** Simple mode shows only the essentials (General, Format, Setup). Switch on **Advanced mode** to show every option, a live command preview and **List formats**. If options you can't see are changed from their defaults, the header says so.
+- **Simple and advanced modes.** Simple mode shows only the essentials (General and Format). Switch on **Advanced mode** to show every option, a live command preview and **List formats**. If options you can't see are changed from their defaults, the header says so.
 - **Format choice:** video + audio with a resolution cap and container, audio only (mp3, m4a, opus, flac, wav…), or your own `-f` format string.
 - **Subtitles:** download, auto-generated, embed, convert to srt/vtt/ass/lrc.
 - **Post-processing:** embed metadata, thumbnail and chapters; save the thumbnail, description or info JSON; SponsorBlock (mark or remove segments).
 - **Playlists and clips:** single video or the whole playlist, item ranges, a download archive that skips videos you already have, time-range clips, split by chapter.
 - **Network:** rate limit, retries, concurrent fragments, sleep, proxy.
 - **Authentication:** cookies from your browser or a cookies file, username / password / 2FA, video passwords, `.netrc`. Passwords are never saved to disk and show as `********` in the preview and the log.
-- **One-click setup:** the Setup tab finds yt-dlp, ffmpeg and Deno, and installs or updates any of them from their official GitHub releases. No admin rights or installers needed.
+- **One-click setup:** a banner offers to install whatever is missing, and Settings (Ctrl+,) installs or updates yt-dlp, ffmpeg and Deno from their official GitHub releases, optionally automatically. No admin rights or installers needed.
 - **Live log** with colour-coded output and a single updating progress line. It can be expanded to fill the window.
 - **Remembers your settings** between sessions (`%APPDATA%\yt-dlp-gui\settings.json` on Windows, `~/.config/yt-dlp-gui/settings.json` on Linux).
 
-| Advanced mode | Setup tab |
+| Advanced mode | Settings (older screenshot) |
 |---|---|
 | ![Advanced mode](docs/advanced-mode.png) | ![Setup tab](docs/setup-tab.png) |
 
@@ -32,7 +32,7 @@ A dark-themed desktop app for Windows and Linux for [yt-dlp](https://github.com/
 
 1. Build it (see below) or download `yt-dlp-GUI-win64.zip` from this repo's Releases.
 2. Extract it somewhere you can write to, e.g. `C:\Tools\`, and run `yt-dlp-GUI\yt-dlp-GUI.exe`.
-3. On first run, open the **Setup** tab and click **Install selected** to fetch ffmpeg and Deno (about 250 MB). yt-dlp is already included in `bin\`.
+3. On first run, click **Install now** in the banner (or open **Settings**) to fetch ffmpeg and Deno (about 250 MB). yt-dlp is already included in `bin\`.
 
 Windows SmartScreen may warn you because the exe is unsigned. Choose **More info → Run anyway**.
 
@@ -46,7 +46,7 @@ cd yt-dlp-gui
 pythonw yt_dlp_gui.pyw
 ```
 
-Double-clicking `yt_dlp_gui.pyw` also works. Use the **Setup** tab to install yt-dlp, ffmpeg and Deno.
+Double-clicking `yt_dlp_gui.pyw` also works. Click **Install now** to get yt-dlp, ffmpeg and Deno.
 
 ### Linux (Flatpak)
 
@@ -57,7 +57,7 @@ flatpak-builder --user --install --force-clean build-dir flatpak/io.github.mdood
 flatpak run io.github.mdoodm.YtDlpGui
 ```
 
-Then open the **Setup** tab and install yt-dlp, ffmpeg and Deno. They are stored in `~/.var/app/io.github.mdoodm.YtDlpGui/data/yt-dlp-gui/bin`. The Flatpak can write to `~/Downloads`, `~/Videos` and `~/Music`; use the folder picker (or `flatpak override --user --filesystem=<path> io.github.mdoodm.YtDlpGui`) for other places. "Cookies from browser" can't read browsers outside the sandbox; use a cookies file instead.
+Then click **Install now** to get yt-dlp, ffmpeg and Deno. They are stored in `~/.var/app/io.github.mdoodm.YtDlpGui/data/yt-dlp-gui/bin`. The Flatpak can write to `~/Downloads`, `~/Videos` and `~/Music`; use the folder picker (or `flatpak override --user --filesystem=<path> io.github.mdoodm.YtDlpGui`) for other places. "Cookies from browser" can't read browsers outside the sandbox; use a cookies file instead.
 
 To run from source on Linux, install Python 3.10+ with Tk (e.g. `python3-tkinter` on Fedora, `python3-tk` on Debian/Ubuntu) and run `python3 yt_dlp_gui.pyw`.
 

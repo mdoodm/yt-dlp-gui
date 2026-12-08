@@ -49,7 +49,7 @@ DATA_DIR = (os.environ.get("LOCALAPPDATA", str(Path.home())) if WINDOWS else
 SETTINGS_FILE = os.path.join(CONFIG_DIR, "yt-dlp-gui", "settings.json")
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
-# Portable builds of everything yt-dlp needs, fetched by the Setup tab
+# Portable builds of everything yt-dlp needs, fetched from Settings
 _YT = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/"
 _FF = "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/"
 _DENO = "https://github.com/denoland/deno/releases/latest/download/"
@@ -277,7 +277,7 @@ DEFAULTS = {
 }
 # Remembered across "Reset all options", which only covers the download options
 PERSISTENT_KEYS = ("advanced_mode", "log_open", "auto_update", "auto_update_asked", "last_update_check")
-SIMPLE_TABS = ("General", "Format", "Setup")
+SIMPLE_TABS = ("General", "Format")
 SECRET_KEYS = ("password", "twofactor", "video_password")  # never written to settings.json
 SECRET_FLAGS = ("-p", "--password", "-2", "--twofactor", "--video-password")
 # Options on tabs that simple mode hides; the header counts any that differ from their defaults
@@ -311,19 +311,19 @@ PRIMARY_PRESSED = "#a92935"
 BUTTON = "#2c2f36"
 BUTTON_EDGE = "#555a66"
 FIELD_EDGE = "#6b7080"      # 3:1 against the tab surface, so empty fields stay visible
-LOG_ERR = "#ff7b72"
+LOG_ERR = "#ffb454"  # amber: problems and warnings. Red is kept for the primary action and focus
 LOG_INFO = "#79b8ff"
 LOG_OK = "#7ee787"
 if WINDOWS:
     FONT = ("Segoe UI", 10)
     FONT_BOLD = ("Segoe UI Semibold", 10)
     FONT_TITLE = ("Segoe UI Semibold", 17)
-    MONO = ("Cascadia Mono", 9) if sys.getwindowsversion().build >= 22000 else ("Consolas", 10)
+    MONO = ("Cascadia Mono", 10) if sys.getwindowsversion().build >= 22000 else ("Consolas", 10)
 else:  # Tk falls back to a default font when a family is missing
     FONT = ("sans-serif", 10)  # resolved by fontconfig, so it follows the desktop's fonts
     FONT_BOLD = ("sans-serif", 10, "bold")
     FONT_TITLE = ("sans-serif", 18, "bold")
-    MONO = ("monospace", 9)
+    MONO = ("monospace", 10)
 
 # 20px checkbox / radio indicators and 40x22 switch (antialiased PNGs, base64)
 ICONS = {
@@ -434,6 +434,8 @@ def apply_dark_theme(win):
           background=[("selected", SURFACE), ("active", SURFACE)],
           foreground=[("selected", FG), ("active", FG)],
           lightcolor=[("selected", ACCENT)], bordercolor=[("selected", BORDER)])
+    s.configure("Tab.Switch.TCheckbutton", background=SURFACE)  # the switch on a tab / settings surface
+    s.map("Tab.Switch.TCheckbutton", background=[("active", SURFACE)])
     s.configure("Tab.TFrame", background=SURFACE)
     for w in ("TLabel", "Muted.TLabel", "TCheckbutton", "TRadiobutton", "TLabelframe", "TFrame"):
         # widgets inside a tab sit on the slightly lighter tab surface
@@ -529,6 +531,7 @@ class App(tk.Tk):
                 self.v[key] = tk.BooleanVar(value=bool(value))
             else:
                 self.v[key] = tk.StringVar(value=str(value))
+        self.v["log_open"].set(False)  # the log opens by itself when a job starts
 
         apply_dark_theme(self)
         self._bind_editing_keys()
@@ -607,17 +610,31 @@ class App(tk.Tk):
             side="left", padx=(14, 0), pady=(6, 0))
         ttk.Checkbutton(header, text="Advanced mode", variable=self.v["advanced_mode"], style="Switch.TCheckbutton",
                         command=self._apply_mode).pack(side="right", pady=(4, 0))
+        ttk.Button(header, text="Settings", style="Link.TButton", command=self._open_settings).pack(
+            side="right", padx=(0, 14), pady=(4, 0))
         self.adv_show = ttk.Button(header, text="Show", style="Accent.Link.TButton",
                                    command=lambda: (self.v["advanced_mode"].set(True), self._apply_mode()))
         self.adv_note = ttk.Label(header, style="Muted.TLabel")
         self.upd_btn = ttk.Button(header, style="Accent.Link.TButton", command=self._open_releases)
 
-        self.banner = tk.Frame(self, background=SURFACE, highlightthickness=1, highlightbackground=ACCENT)
+        self.notices = ttk.Frame(self)  # holds the banner and the first-start question; empty = zero height
+        self.notices.pack(fill="x", padx=16)
+        self.banner = tk.Frame(self.notices, background=SURFACE, highlightthickness=1, highlightbackground=LOG_ERR)
         self.banner_text = tk.Label(self.banner, background=SURFACE, foreground=FG, font=FONT, anchor="w",
                                     justify="left")
         self.banner_text.pack(side="left", padx=(14, 10), pady=10)
         ttk.Button(self.banner, text="Install now", style="Accent.TButton",
                    command=self._install_missing).pack(side="right", padx=(0, 12), pady=8)
+
+        self.ask_strip = tk.Frame(self.notices, background=SURFACE, highlightthickness=1,
+                                  highlightbackground=BORDER)
+        ttk.Button(self.ask_strip, text="Not now", width=9,
+                   command=lambda: self._answer_auto_update(False)).pack(side="right", padx=(0, 12), pady=8)
+        ttk.Button(self.ask_strip, text="Turn on", width=9,
+                   command=lambda: self._answer_auto_update(True)).pack(side="right", padx=(0, 6), pady=8)
+        tk.Label(self.ask_strip, background=SURFACE, foreground=FG, font=FONT, anchor="w", justify="left",
+                 text="Keep yt-dlp, ffmpeg and Deno up to date automatically?").pack(
+                     side="left", padx=(14, 10), pady=10)
 
         root = self.root_frame = ttk.Frame(self, padding=(16, 10, 16, 14))
         root.pack(fill="both", expand=True)
@@ -637,8 +654,7 @@ class App(tk.Tk):
         self.url_hint.bind("<Button-1>", lambda e: self.urls.focus_set())
         ub = ttk.Frame(urlf)
         ub.grid(row=0, column=1, sticky="n", padx=(6, 0))
-        ttk.Button(ub, text="Paste", command=self._paste).pack(fill="x")
-        ttk.Button(ub, text="Clear", command=self._clear_urls).pack(fill="x", pady=(4, 0))
+        ttk.Button(ub, text="Clear", command=self._clear_urls).pack(fill="x")
 
         # Option tabs: fixed-height, scrollable panes so the log keeps its room
         self.tab_height = int(285 * self.scale)
@@ -653,10 +669,13 @@ class App(tk.Tk):
         self._tab_network(nb)
         self._tab_auth(nb)
         self._tab_advanced(nb)
-        self._tab_setup(nb)
         self.bind_all("<MouseWheel>", self._on_wheel)  # Windows, macOS
         self.bind_all("<Button-4>", self._on_wheel)  # X11 / Wayland
         self.bind_all("<Button-5>", self._on_wheel)
+        self._build_settings()
+        self.bind_all("<Control-Return>", lambda e: self._download())
+        self.bind_all("<Control-l>", lambda e: self.urls.focus_set())
+        self.bind_all("<Control-comma>", lambda e: self._open_settings())
 
         # Command preview
         cmdf = self.cmd_frame = ttk.LabelFrame(root, text="Command preview", padding=8)
@@ -698,7 +717,8 @@ class App(tk.Tk):
         self.log_toggle.grid(row=0, column=0, sticky="w")
         self.log_expand = ttk.Button(logf, text="Expand", style="Link.TButton", command=self._toggle_log_expand)
         self.log_expand.grid(row=0, column=1, sticky="e")
-        ttk.Button(logf, text="Clear", style="Link.TButton", command=self._clear_log).grid(row=0, column=2, sticky="e")
+        self.log_clear = ttk.Button(logf, text="Clear", style="Link.TButton", command=self._clear_log)
+        self.log_clear.grid(row=0, column=2, sticky="e")
         self.log_body = ttk.Frame(logf)
         self.log_body.grid(row=1, column=0, columnspan=3, sticky="nsew", pady=(4, 0))
         self.log_body.columnconfigure(0, weight=1)
@@ -734,13 +754,15 @@ class App(tk.Tk):
         if open_:
             self.log_body.grid()
             self.log_expand.grid()
+            self.log_clear.grid()
         else:
             if self._log_expanded:
                 self._toggle_log_expand()
             self.log_body.grid_remove()
             self.log_expand.grid_remove()
+            self.log_clear.grid_remove()
         # whichever of tabs / log is open takes the spare height
-        self.root_frame.rowconfigure(1, weight=0 if open_ else 1)
+        self.root_frame.rowconfigure(2, weight=0 if open_ else 1)
         self.root_frame.rowconfigure(5, weight=1 if open_ else 0)
 
     def _toggle_log(self):
@@ -963,8 +985,38 @@ class App(tk.Tk):
         ttk.Button(f, text="Reset all options\u2026", command=self._reset).grid(
             row=2, column=0, sticky="w", pady=(14, 0))
 
+    def _build_settings(self):
+        """Tools, updates and custom paths live in their own window (Ctrl+,), out of the download flow."""
+        win = self.settings_win = tk.Toplevel(self, background=BG)
+        win.withdraw()
+        win.title(f"{APP_NAME} Settings")
+        win.transient(self)
+        win.protocol("WM_DELETE_WINDOW", win.withdraw)
+        win.bind("<Escape>", lambda e: win.withdraw())
+        win.geometry(f"{int(760 * self.scale)}x{int(470 * self.scale)}")
+        win.minsize(int(640 * self.scale), int(380 * self.scale))
+        nb = ttk.Notebook(win)
+        nb.pack(fill="both", expand=True, padx=12, pady=12)
+        old, self.tab_height = self.tab_height, int(380 * self.scale)
+        self._tab_setup(nb)
+        self.tab_height = old
+        self.tabs.pop("Tools and updates", None)  # not part of the main window's tab strip
+        self._settings_ready = False
+
+    def _open_settings(self):
+        win = self.settings_win
+        if not self._settings_ready:
+            self._settings_ready = True
+            x = self.winfo_rootx() + (self.winfo_width() - win.winfo_reqwidth()) // 2
+            y = self.winfo_rooty() + 60
+            win.geometry(f"+{max(0, x)}+{max(0, y)}")
+        win.deiconify()
+        win.lift()
+        dark_title_bar(win)
+        win.focus_set()
+
     def _tab_setup(self, nb):
-        f = self._tab(nb, "Setup")
+        f = self._tab(nb, "Tools and updates")
         f.columnconfigure(1, weight=0)
         f.columnconfigure(2, weight=1)
         loc = ttk.Frame(f, style="Tab.TFrame")
@@ -984,7 +1036,7 @@ class App(tk.Tk):
 
         btns = ttk.Frame(f, style="Tab.TFrame")
         btns.grid(row=4, column=0, columnspan=4, sticky="w", pady=(8, 10))
-        self.btn_get = ttk.Button(btns, text="Install selected", command=self._download_components)
+        self.btn_get = ttk.Button(btns, text="Install checked items", command=self._download_components)
         self.btn_get.pack(side="left")
         ttk.Label(btns, text="Ticked items are fetched (or updated) from their official GitHub releases.",
                   style="Tab.Muted.TLabel").pack(side="left", padx=(12, 0))
@@ -992,7 +1044,7 @@ class App(tk.Tk):
         own = ttk.LabelFrame(f, text="Or use your own copies", padding=8, style="Tab.TLabelframe")
         upd = ttk.Frame(f, style="Tab.TFrame")
         upd.grid(row=5, column=0, columnspan=4, sticky="ew", pady=(0, 10))
-        ttk.Checkbutton(upd, text="Update components automatically", variable=self.v["auto_update"],
+        ttk.Checkbutton(upd, text="Keep yt-dlp, ffmpeg and Deno up to date", variable=self.v["auto_update"],
                         style="Tab.Switch.TCheckbutton").pack(side="left")
         ttk.Button(upd, text="Check now", command=lambda: self._check_updates(True)).pack(side="left", padx=(16, 0))
         ttk.Label(upd, text=f"yt-dlp GUI {APP_VERSION}", style="Tab.Muted.TLabel").pack(side="left", padx=(12, 0))
@@ -1205,7 +1257,6 @@ class App(tk.Tk):
         else:
             self.url_hint.place(x=8, y=5)
         if not self.busy:
-            self.btn_download.configure(state="normal" if urls else "disabled")
             self.btn_formats.configure(state="normal" if urls else "disabled")
         self._update_adv_note()
         cmd = cmd_text(mask_secrets(self._build_cmd()))
@@ -1236,6 +1287,8 @@ class App(tk.Tk):
 
     def _update_banner(self, found):
         missing = [n for n, ok in found.items() if not ok]
+        # While tools are missing, Install now is the primary action, not Download
+        self.btn_download.configure(style="TButton" if "yt-dlp" in missing else "Accent.TButton")
         if not missing:
             self.banner.pack_forget()
             return
@@ -1245,7 +1298,7 @@ class App(tk.Tk):
             text=f"{names} {'is' if len(missing) == 1 else 'are'} missing. "
                  f"Without {'it' if len(missing) == 1 else 'them'}, {' and '.join(needs[n] for n in missing)} "
                  f"won't work.")
-        self.banner.pack(fill="x", padx=16, pady=(10, 0), before=self.root_frame)
+        self.banner.pack(fill="x", pady=(10, 0))
 
     def _install_missing(self):
         self._refresh_components()  # ticks exactly what is missing
@@ -1403,14 +1456,12 @@ class App(tk.Tk):
             self._check_updates()
 
     def _ask_auto_update(self):
-        """One-time question on first start."""
+        """One-time question on first start, shown inline so it never blocks the window."""
+        self.ask_strip.pack(fill="x", pady=(10, 0))
+
+    def _answer_auto_update(self, on):
+        self.ask_strip.pack_forget()
         self.v["auto_update_asked"].set(True)
-        on = self._dialog(
-            "Keep everything up to date automatically?\n\n"
-            "At startup (at most once a day) the app updates yt-dlp, ffmpeg and Deno from their "
-            "official GitHub releases, and tells you when a new yt-dlp GUI is out. The app "
-            "itself is never replaced without you.\n\nYou can change this later on the Setup tab.",
-            ("Turn on", "Not now"))
         self.v["auto_update"].set(on)
         self._save_settings()
         if on:
@@ -1501,14 +1552,15 @@ class App(tk.Tk):
     def _require_ytdlp(self):
         exe = self._resolve_ytdlp()
         if not exe:
-            self._dialog("yt-dlp was not found.\n\nOn the Setup tab, tick yt-dlp and click "
-                         "\"Install selected\", or browse to your own yt-dlp" + EXE + ".")
-            self.nb.select(self.tabs["Setup"])
+            self._dialog("yt-dlp was not found.\n\nUse Install now at the top of the window, or "
+                         "choose your own yt-dlp" + EXE + " in Settings.")
+            self._open_settings()
         return exe
 
     def _download(self):
         urls = self._get_urls()
         if not urls:
+            self._need_link()
             return
         if not self._require_ytdlp():
             return
@@ -1521,11 +1573,16 @@ class App(tk.Tk):
     def _list_formats(self):
         urls = self._get_urls()
         if not urls:
+            self._need_link()
             return
         exe = self._require_ytdlp()
         if exe:
             self._run(exe + ["-F", "--no-playlist"] + self._common_args() + ["--", urls[0]],
                       "Listing formats")
+
+    def _need_link(self):
+        self.status.set("Paste a link to start.")
+        self.urls.focus_set()
 
     def _download_components(self):
         names = [n for n, var in self.comp_vars.items() if var.get()]
@@ -1560,15 +1617,6 @@ class App(tk.Tk):
         for key, default in DEFAULTS.items():
             if key not in PERSISTENT_KEYS:
                 self.v[key].set(default)
-
-    def _paste(self):
-        try:
-            text = self.clipboard_get()
-        except tk.TclError:
-            return
-        existing = self.urls.get("1.0", "end").strip()
-        self.urls.insert("end", ("\n" if existing else "") + text.strip())
-        self._on_change()
 
     def _dialog(self, message, buttons=("OK",)):
         """Small dark modal dialog. Returns True if the first button was chosen."""
