@@ -7,6 +7,7 @@ A dark-themed desktop app for Windows and Linux for [yt-dlp](https://github.com/
 ## Features
 
 - **Simple and advanced modes.** Simple mode shows only the essentials (General and Format). Switch on **Advanced mode** to show every option, a live command preview and **List formats**. If options you can't see are changed from their defaults, the header says so.
+- **Download queue.** Every pasted link becomes a row with its title, live status and its own progress bar. Links download one after another, you can keep adding more while it runs, a failed link doesn't block the rest, and each row (or **Stop all**) can be stopped or removed.
 - **Format choice:** video + audio with a resolution cap and container, audio only (mp3, m4a, opus, flac, wav…), or your own `-f` format string.
 - **Subtitles:** download, auto-generated, embed, convert to srt/vtt/ass/lrc.
 - **Post-processing:** embed metadata, thumbnail and chapters; save the thumbnail, description or info JSON; SponsorBlock (mark or remove segments).

@@ -192,6 +192,7 @@ def open_path(path):
 
 
 PROGRESS_RE = re.compile(r"^\[download\]\s+(\d+(?:\.\d+)?)%")
+DEST_RE = re.compile(r"^\[(?:download|Merger|ExtractAudio)\][^\n]*?(?:Destination: |into \")(.+?)\"?$")
 ITEM_RE = re.compile(r"^\[download\] Downloading (?:item|video) (\d+) of (\d+)")
 
 TEMPLATES = [
@@ -688,11 +689,14 @@ class App(tk.Tk):
         ttk.Button(cmdf, text="Copy", command=self._copy_cmd).grid(row=0, column=1, sticky="n", padx=(6, 0))
 
         # Action buttons
-        bar = ttk.Frame(root)
-        bar.grid(row=1, column=0, sticky="ew", pady=(10, 0))
+        acts = ttk.Frame(root)
+        acts.grid(row=1, column=0, sticky="ew", pady=(10, 0))
+        bar = ttk.Frame(acts)
+        bar.pack(fill="x")
+        self._build_queue(acts)
         self.btn_download = ttk.Button(bar, text="Download", style="Accent.TButton", command=self._download)
         self.btn_download.pack(side="left")
-        self.btn_stop = ttk.Button(bar, text="Stop", command=self._stop, state="disabled")
+        self.btn_stop = ttk.Button(bar, text="Stop all", command=self._stop, state="disabled")
         self.btn_stop.pack(side="left", padx=(6, 0))
         self.btn_formats = ttk.Button(bar, text="List formats", command=self._list_formats)
         self.btn_formats.pack(side="left", padx=(6, 0))
@@ -1236,9 +1240,9 @@ class App(tk.Tk):
         except ValueError:
             return raw.split()
 
-    def _build_cmd(self):
+    def _build_cmd(self, urls=None):
         exe = self._resolve_ytdlp() or ["yt-dlp"]
-        return exe + self._download_args() + ["--"] + self._get_urls()
+        return exe + self._download_args() + ["--"] + (self._get_urls() if urls is None else urls)
 
     def _on_change(self):
         mode = self.v["mode"].get()
@@ -1313,8 +1317,8 @@ class App(tk.Tk):
         self.progress["value"] = 0
         self.progress.grid()
         self.status.set(label + "\u2026")
-        if not self.v["log_open"].get():
-            self._show_log(True)
+        if not self.v["log_open"].get() and not self.current:
+            self._show_log(True)  # downloads report in the queue; the log opens on demand
         self._set_running(True)
         threading.Thread(target=target, args=args, daemon=True).start()
 
@@ -1512,16 +1516,27 @@ class App(tk.Tk):
     def _handle_line(self, line):
         if not line.strip():
             return
+        item = self.current
         m = PROGRESS_RE.match(line)
         if m:
             self.progress["value"] = float(m.group(1))
             self.status.set(self._item_prefix + line[len("[download]"):].strip())
+            if item:
+                self._item_update(item, status=self._item_prefix + line[len("[download]"):].strip(),
+                                  progress=float(m.group(1)))
             self._log(line, live=True)  # one line that updates in place
             return
         m = ITEM_RE.match(line)
         if m:
             self._item_prefix = f"Item {m.group(1)}/{m.group(2)}: "
         tag = "err" if line.startswith("ERROR") else None
+        if item:
+            if tag:
+                item["error"] = re.sub(r"^ERROR:\s*(\[[^\]]*\]\s*)?", "", line)
+            d = DEST_RE.match(line)
+            if d:
+                name = os.path.splitext(os.path.basename(d.group(1)))[0]
+                self._item_update(item, title=re.sub(r"\.f\d+$", "", name))  # drop yt-dlp's per-format suffix
         self._log(line, tag)
 
     _item_prefix = ""
@@ -1541,11 +1556,23 @@ class App(tk.Tk):
         else:
             self.status.set(f"Finished with errors (exit code {rc})")
             self._log(f"Process exited with code {rc}.", "err")
+        item, self.current = self.current, None
+        if item:
+            self._finish_item(item, rc)
+            if any(i["state"] == "queued" for i in self.items):
+                self.status.set("Downloading next\u2026")
+                self.after(100, self._pump_queue)
+            else:
+                done = sum(i["state"] == "done" for i in self.items)
+                failed = sum(i["state"] == "failed" for i in self.items)
+                self.status.set(f"Finished: {done} downloaded" + (f", {failed} failed" if failed else ""))
         self._on_change()
+        if not item and any(i["state"] == "queued" for i in self.items):
+            self.after(100, self._pump_queue)  # links added while a setup job was running
 
     def _set_running(self, running):
         state = "disabled" if running else "normal"
-        for b in (self.btn_download, self.btn_formats, self.btn_get):
+        for b in (self.btn_formats, self.btn_get):
             b.configure(state=state)
         self.btn_stop.configure(state="normal" if running else "disabled")
 
@@ -1568,7 +1595,10 @@ class App(tk.Tk):
         if out:
             os.makedirs(out, exist_ok=True)
         self._save_settings()
-        self._run(self._build_cmd(), "Downloading")
+        for url in urls:
+            self._enqueue(url)
+        self._clear_urls()
+        self._pump_queue()
 
     def _list_formats(self):
         urls = self._get_urls()
@@ -1579,6 +1609,134 @@ class App(tk.Tk):
         if exe:
             self._run(exe + ["-F", "--no-playlist"] + self._common_args() + ["--", urls[0]],
                       "Listing formats")
+
+    # ------------------------------------------------------------ queue
+    def _build_queue(self, parent):
+        """One row per link: title, live status and its own progress bar."""
+        self.items = []
+        self.current = None
+        self.queue_box = ttk.Frame(parent)  # packed once the first link is queued
+        head = ttk.Frame(self.queue_box)
+        head.pack(fill="x", pady=(12, 2))
+        self.queue_title = ttk.Label(head, text="Queue", font=FONT_BOLD, style="Muted.TLabel")
+        self.queue_title.pack(side="left")
+        ttk.Button(head, text="Clear finished", style="Link.TButton",
+                   command=self._clear_finished).pack(side="right")
+        holder = ttk.Frame(self.queue_box)
+        holder.pack(fill="x")
+        holder.columnconfigure(0, weight=1)
+        self.queue_canvas = tk.Canvas(holder, background=BG, highlightthickness=0, borderwidth=0, height=1,
+                                      yscrollincrement=int(20 * self.scale))
+        self.queue_canvas.grid(row=0, column=0, sticky="ew")
+        sb = ttk.Scrollbar(holder, orient="vertical", command=self.queue_canvas.yview)
+        self.queue_canvas.configure(yscrollcommand=sb.set)
+        self.queue_rows = ttk.Frame(self.queue_canvas)
+        self.queue_rows.columnconfigure(0, weight=1)
+        win = self.queue_canvas.create_window(0, 0, window=self.queue_rows, anchor="nw")
+        max_h = int(190 * self.scale)
+
+        def sync(_=None):
+            self.queue_canvas.itemconfigure(win, width=self.queue_canvas.winfo_width())
+            need = self.queue_rows.winfo_reqheight()
+            self.queue_canvas.configure(height=min(need, max_h), scrollregion=(0, 0, 0, need))
+            if need > max_h:
+                sb.grid(row=0, column=1, sticky="ns")
+            else:
+                sb.grid_remove()
+                self.queue_canvas.yview_moveto(0)
+        self.queue_rows.bind("<Configure>", sync)
+        self.queue_canvas.bind("<Configure>", sync)
+        self._scrollers.append(self.queue_canvas)
+
+    def _enqueue(self, url):
+        row = ttk.Frame(self.queue_rows, padding=(0, 5))
+        row.columnconfigure(0, weight=1)
+        title = ttk.Label(row, text=self._short(url), anchor="w", width=1)
+        title.grid(row=0, column=0, sticky="ew")
+        status = ttk.Label(row, text="Waiting", style="Muted.TLabel", anchor="e")
+        status.grid(row=0, column=1, padx=(10, 6))
+        item = {"url": url, "state": "queued", "title": url, "row": row, "label": title, "status": status}
+        btn = ttk.Button(row, text="\u2715", style="Link.TButton", width=3,
+                         command=lambda it=item: self._dismiss(it))
+        btn.grid(row=0, column=2)
+        slot = tk.Frame(row, height=max(5, int(6 * self.scale)), background=FIELD)  # clam ignores thickness
+        slot.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(5, 0))
+        bar = tk.Frame(slot, background=ACCENT)  # the fill; its width is the percentage
+        bar.place(x=0, y=0, relwidth=0.0, relheight=1)
+        item["bar"] = bar
+        item["btn"] = btn
+        row.pack(fill="x")
+        self.items.append(item)
+        if not self.queue_box.winfo_ismapped():
+            self.queue_box.pack(fill="x")
+        self._update_queue_title()
+        return item
+
+    @staticmethod
+    def _short(text, n=88):
+        return text if len(text) <= n else text[:n - 1] + "\u2026"
+
+    def _item_update(self, item, state=None, status=None, title=None, progress=None):
+        if state:
+            item["state"] = state
+            colour = {"done": LOG_OK, "failed": LOG_ERR, "stopped": MUTED}.get(state, MUTED)
+            item["status"].configure(foreground=colour)
+            item["bar"].configure(background={"done": LOG_OK, "failed": LOG_ERR}.get(state, ACCENT))
+            item["btn"].configure(text="\u2715")
+        if status is not None:
+            item["status"].configure(text=status)
+        if title:
+            item["title"] = title
+            item["label"].configure(text=self._short(title))
+        if progress is not None:
+            item["bar"].place_configure(relwidth=max(0.0, min(progress, 100.0)) / 100)
+        self._update_queue_title()
+
+    def _update_queue_title(self):
+        n = lambda st: sum(i["state"] == st for i in self.items)
+        parts = [f"{n('done')} done"] if n("done") else []
+        if n("queued") + (1 if self.current else 0):
+            parts.insert(0, f"{n('queued') + (1 if self.current else 0)} to go")
+        if n("failed"):
+            parts.append(f"{n('failed')} failed")
+        self.queue_title.configure(text="Queue" + (" \u2014 " + ", ".join(parts) if parts else ""))
+
+    def _dismiss(self, item):
+        """The row's button: stop it if it is running, otherwise remove it."""
+        if item is self.current:
+            self._stop_current()
+            return
+        item["row"].destroy()
+        if item in self.items:
+            self.items.remove(item)
+        if not self.items:
+            self.queue_box.pack_forget()
+        self._update_queue_title()
+
+    def _clear_finished(self):
+        for item in [i for i in self.items if i["state"] in ("done", "failed", "stopped")]:
+            self._dismiss(item)
+
+    def _pump_queue(self):
+        """Start the next waiting link, one process at a time."""
+        if self.busy:
+            return
+        nxt = next((i for i in self.items if i["state"] == "queued"), None)
+        if not nxt:
+            return
+        self.current = nxt
+        self._item_update(nxt, state="running", status="Starting\u2026")
+        self._run(self._build_cmd([nxt["url"]]), "Downloading")
+        self.progress.grid_remove()  # each row has its own bar
+
+    def _finish_item(self, item, rc):
+        if self.cancelled:
+            self._item_update(item, state="stopped", status="Stopped")
+        elif rc == 0:
+            self._item_update(item, state="done", status="Done", progress=100)
+        else:
+            why = item.get("error") or f"exit code {rc}"
+            self._item_update(item, state="failed", status="Failed: " + self._short(why, 60))
 
     def _need_link(self):
         self.status.set("Paste a link to start.")
@@ -1592,6 +1750,13 @@ class App(tk.Tk):
         self._start("Downloading " + ", ".join(names), self._components_worker, names)
 
     def _stop(self):
+        """Stop everything: the running link and all that are waiting."""
+        for item in self.items:
+            if item["state"] == "queued":
+                self._item_update(item, state="stopped", status="Stopped")
+        self._stop_current()
+
+    def _stop_current(self):
         self.cancelled = True
         if self.proc:
             # Kill the whole process tree so child processes such as ffmpeg stop too
