@@ -22,13 +22,20 @@ import subprocess
 import sys
 import tarfile
 import threading
+import time
 import tkinter as tk
 import urllib.request
+import webbrowser
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 from tkinter import filedialog, ttk
 
 APP_NAME = "yt-dlp GUI"
+APP_VERSION = "1.2.0"
+APP_REPO = "mdoodm/yt-dlp-gui"
+UPDATE_INTERVAL = 24 * 3600  # automatic checks run at most once a day
+FFMPEG_MAX_AGE_DAYS = 30  # ffmpeg builds are ~200 MB, so refresh them monthly, not daily
 FROZEN = getattr(sys, "frozen", False)  # True when running as the PyInstaller .exe
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else sys.argv[0]))
 BUNDLE_DIR = getattr(sys, "_MEIPASS", APP_DIR)  # files packed inside the .exe
@@ -58,16 +65,20 @@ else:
 COMPONENTS = {
     "yt-dlp": {
         "url": _URLS[0],
+        "repo": "yt-dlp/yt-dlp",
         "files": ["yt-dlp" + EXE],
         "desc": "The downloader itself (~25 MB)",
     },
     "ffmpeg": {
         "url": _URLS[1],
+        "repo": "yt-dlp/FFmpeg-Builds",
+        "tag": "latest",  # a rolling release: compare the asset's update time
         "files": ["ffmpeg" + EXE, "ffprobe" + EXE],
         "desc": "Merges video + audio, converts audio, embeds subs and art (~200 MB download)",
     },
     "Deno": {
         "url": _URLS[2],
+        "repo": "denoland/deno",
         "files": ["deno" + EXE],
         "desc": "JavaScript runtime yt-dlp needs for YouTube (~45 MB)",
     },
@@ -91,8 +102,18 @@ def pick_tools_dir():
 TOOLS_DIR = pick_tools_dir()
 
 
+def tool_dirs():
+    """Every folder this app may have installed tools into, the active one first.
+
+    The app prefers a "bin" folder next to itself and falls back to the user data folder, so
+    the same install can see either (e.g. after the app is moved, or run from another folder).
+    """
+    dirs = [TOOLS_DIR, os.path.join(APP_DIR, "bin"), os.path.join(DATA_DIR, "yt-dlp-gui", "bin"), APP_DIR]
+    return list(dict.fromkeys(d for d in dirs if os.path.isdir(d)))
+
+
 def find_tool(name):
-    for d in (TOOLS_DIR, APP_DIR):
+    for d in tool_dirs():
         p = os.path.join(d, name + EXE)
         if os.path.isfile(p):
             return p
@@ -108,6 +129,58 @@ def seed_bundled_ytdlp():
             shutil.copy2(src, dest)
         except OSError:
             pass
+
+VERSIONS_FILE = os.path.join(TOOLS_DIR, "versions.json")
+
+
+def load_versions():
+    """Which release of each component this app installed (name -> tag or timestamp)."""
+    try:
+        with open(VERSIONS_FILE, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_version(name, stamp):
+    data = load_versions()
+    data[name] = stamp
+    try:
+        with open(VERSIONS_FILE, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2)
+    except OSError:
+        pass
+
+
+def github_json(path):
+    req = urllib.request.Request("https://api.github.com/" + path, headers={
+        "User-Agent": "yt-dlp-gui", "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.load(r)
+
+
+def latest_stamp(name):
+    """The newest published release of a component: a tag, or for ffmpeg the build's timestamp."""
+    info = COMPONENTS[name]
+    if info.get("tag"):
+        data = github_json(f"repos/{info['repo']}/releases/tags/{info['tag']}")
+        wanted = info["url"].rsplit("/", 1)[1]
+        for asset in data.get("assets", []):
+            if asset.get("name") == wanted:
+                return asset["updated_at"]
+        raise ValueError(f"{wanted} is not in the latest {name} release")
+    return github_json(f"repos/{info['repo']}/releases/latest")["tag_name"]
+
+
+def version_tuple(tag):
+    return tuple(int(n) for n in re.findall(r"\d+", tag)[:4])
+
+
+def age_days(iso_stamp):
+    then = datetime.fromisoformat(iso_stamp.replace("Z", "+00:00"))
+    return (datetime.now(timezone.utc) - then).days
+
 
 def open_path(path):
     """Show a folder in the system file manager."""
@@ -197,7 +270,13 @@ DEFAULTS = {
     "extra_args": "",
     "advanced_mode": False,
     "log_open": True,
+    # Updates
+    "auto_update": False,
+    "auto_update_asked": False,
+    "last_update_check": "0",
 }
+# Remembered across "Reset all options", which only covers the download options
+PERSISTENT_KEYS = ("advanced_mode", "log_open", "auto_update", "auto_update_asked", "last_update_check")
 SIMPLE_TABS = ("General", "Format", "Setup")
 SECRET_KEYS = ("password", "twofactor", "video_password")  # never written to settings.json
 SECRET_FLAGS = ("-p", "--password", "-2", "--twofactor", "--video-password")
@@ -451,6 +530,7 @@ class App(tk.Tk):
                 self.v[key] = tk.StringVar(value=str(value))
 
         apply_dark_theme(self)
+        self._bind_editing_keys()
         self._build_ui()
         dark_title_bar(self)
         for var in self.v.values():
@@ -462,6 +542,56 @@ class App(tk.Tk):
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(100, self._poll)
+        if not self.v["auto_update_asked"].get():
+            self.after(500, self._ask_auto_update)
+        else:
+            self.after(1500, self._maybe_auto_update)
+
+    # ------------------------------------------------------------ keyboard
+    def _bind_editing_keys(self):
+        """Windows-style editing keys on every platform.
+
+        Tk on X11 binds Ctrl+A to "start of line" and doesn't replace the selection when
+        pasting, so Ctrl+A, and paste-over-selection, need explicit bindings.
+        """
+        def select_all(e):
+            w = e.widget
+            if isinstance(w, tk.Text):
+                w.tag_add("sel", "1.0", "end-1c")
+                w.mark_set("insert", "end-1c")
+            else:
+                w.selection_range(0, "end")
+                w.icursor("end")
+            return "break"
+
+        def paste(e):
+            w = e.widget
+            try:
+                text = w.clipboard_get()
+            except tk.TclError:
+                return "break"
+            if str(w.cget("state")) == "disabled":
+                return "break"
+            try:
+                if isinstance(w, tk.Text):
+                    if w.tag_ranges("sel"):
+                        w.delete("sel.first", "sel.last")
+                    w.insert("insert", text)
+                else:
+                    if w.selection_present():
+                        w.delete("sel.first", "sel.last")
+                    w.insert("insert", text)
+            except tk.TclError:
+                pass
+            w.event_generate("<<TkPasted>>")
+            return "break"
+
+        for cls in ("Entry", "TEntry", "TCombobox", "Text"):
+            for seq in ("<Control-a>", "<Control-A>"):
+                self.bind_class(cls, seq, select_all)
+            for seq in ("<Control-v>", "<Control-V>", "<<Paste>>"):
+                self.bind_class(cls, seq, paste)
+        self.bind_class("Text", "<Control-y>", lambda e: e.widget.event_generate("<<Redo>>"))
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self):
@@ -479,6 +609,7 @@ class App(tk.Tk):
         self.adv_show = ttk.Button(header, text="Show", style="Accent.Link.TButton",
                                    command=lambda: (self.v["advanced_mode"].set(True), self._apply_mode()))
         self.adv_note = ttk.Label(header, style="Muted.TLabel")
+        self.upd_btn = ttk.Button(header, style="Accent.Link.TButton", command=self._open_releases)
 
         root = self.root_frame = ttk.Frame(self, padding=(16, 10, 16, 14))
         root.pack(fill="both", expand=True)
@@ -851,7 +982,14 @@ class App(tk.Tk):
                   style="Tab.Muted.TLabel").pack(side="left", padx=(12, 0))
 
         own = ttk.LabelFrame(f, text="Or use your own copies", padding=8, style="Tab.TLabelframe")
-        own.grid(row=5, column=0, columnspan=4, sticky="ew")
+        upd = ttk.Frame(f, style="Tab.TFrame")
+        upd.grid(row=5, column=0, columnspan=4, sticky="ew", pady=(0, 10))
+        ttk.Checkbutton(upd, text="Update components automatically", variable=self.v["auto_update"],
+                        style="Tab.Switch.TCheckbutton").pack(side="left")
+        ttk.Button(upd, text="Check now", command=lambda: self._check_updates(True)).pack(side="left", padx=(16, 0))
+        ttk.Label(upd, text=f"yt-dlp GUI {APP_VERSION}", style="Tab.Muted.TLabel").pack(side="left", padx=(12, 0))
+
+        own.grid(row=6, column=0, columnspan=4, sticky="ew")
         own.columnconfigure(1, weight=1)
         self._entry(own, "yt-dlp" + EXE, "ytdlp_path", 0, browse=self._browse_ytdlp)
         self._entry(own, "ffmpeg folder", "ffmpeg_path", 1, browse=self._browse_ffmpeg)
@@ -1113,7 +1251,7 @@ class App(tk.Tk):
     def _worker(self, cmd):
         # Put our bin folder first so yt-dlp finds the bundled ffmpeg and Deno
         env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1",
-                   PATH=os.pathsep.join([TOOLS_DIR, APP_DIR, os.environ.get("PATH", "")]))
+                   PATH=os.pathsep.join(tool_dirs() + [os.environ.get("PATH", "")]))
         try:
             self.proc = subprocess.Popen(
                 cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
@@ -1140,7 +1278,7 @@ class App(tk.Tk):
         self.q.put(("refresh", None))
         self.q.put(("done", rc))
 
-    def _fetch_component(self, name, info):
+    def _fetch_component(self, name, info, stamp=None):
         url = info["url"]
         self.q.put(("line", f"Downloading {name} from {url}"))
         tmp = os.path.join(TOOLS_DIR, f"{name}.download")
@@ -1177,6 +1315,91 @@ class App(tk.Tk):
         finally:
             if os.path.exists(tmp):
                 os.remove(tmp)
+        try:  # remember which release this is, so later checks know whether it is current
+            save_version(name, stamp or latest_stamp(name))
+        except (OSError, ValueError, KeyError):
+            pass
+
+    def _update_worker(self, manual):
+        """Refresh installed components and look for a newer app release."""
+        updated = 0
+        versions = load_versions()
+        for name, info in COMPONENTS.items():
+            if self.cancelled:
+                break
+            if not all(os.path.isfile(os.path.join(TOOLS_DIR, f)) for f in info["files"]):
+                continue  # not installed by this app, so not ours to update
+            try:
+                latest = latest_stamp(name)
+            except (OSError, ValueError, KeyError) as e:
+                self.q.put(("err", f"{name}: could not check for updates: {e}"))
+                continue
+            have = versions.get(name)
+            if have == latest:
+                continue
+            if have is None and name != "yt-dlp":
+                save_version(name, latest)  # installed before versions were tracked: assume current
+                continue
+            if name == "ffmpeg" and have and not manual and age_days(have) < FFMPEG_MAX_AGE_DAYS:
+                continue
+            try:
+                self._fetch_component(name, info, latest)
+                updated += 1
+            except (OSError, ValueError, zipfile.BadZipFile, tarfile.TarError) as e:
+                self.q.put(("err", f"{name}: update failed: {e}"))
+        try:
+            tag = github_json(f"repos/{APP_REPO}/releases/latest")["tag_name"]
+            if version_tuple(tag) > version_tuple(APP_VERSION):
+                self.q.put(("appupdate", tag))
+                self.q.put(("line", f"yt-dlp GUI {tag} is available (you have {APP_VERSION})."))
+            elif manual:
+                self.q.put(("line", f"yt-dlp GUI {APP_VERSION} is the latest version."))
+        except (OSError, ValueError, KeyError) as e:
+            self.q.put(("err", f"Could not check for a new yt-dlp GUI: {e}"))
+        self.q.put(("line", f"Updated {updated} component{'s' if updated != 1 else ''}."
+                    if updated else "Components are up to date."))
+        self.q.put(("refresh", None))
+        self.q.put(("done", 0))
+
+    def _check_updates(self, manual=False):
+        if self.busy:
+            if manual:
+                self._dialog("Wait for the current job to finish, then check again.")
+            return
+        self.v["last_update_check"].set(str(time.time()))
+        self._save_settings()
+        self._start("Checking for updates", self._update_worker, manual)
+
+    def _maybe_auto_update(self):
+        if not self.v["auto_update"].get() or self.busy:
+            return
+        try:
+            last = float(self.v["last_update_check"].get())
+        except ValueError:
+            last = 0.0
+        if time.time() - last >= UPDATE_INTERVAL:
+            self._check_updates()
+
+    def _ask_auto_update(self):
+        """One-time question on first start."""
+        self.v["auto_update_asked"].set(True)
+        on = self._dialog(
+            "Keep everything up to date automatically?\n\n"
+            "At startup (at most once a day) the app updates yt-dlp, ffmpeg and Deno from their "
+            "official GitHub releases, and tells you when a new yt-dlp GUI is out. The app "
+            "itself is never replaced without you.\n\nYou can change this later on the Setup tab.",
+            ("Turn on", "Not now"))
+        self.v["auto_update"].set(on)
+        self._save_settings()
+        if on:
+            self.after(300, self._maybe_auto_update)
+
+    def _show_app_update(self, tag):
+        self.upd_btn.configure(text=f"yt-dlp GUI {tag} is available")
+        self.upd_btn.pack(side="right", padx=(0, 16), pady=(4, 0))
+
+    def _open_releases(self):
+        webbrowser.open(f"https://github.com/{APP_REPO}/releases/latest")
 
     def _install_file(self, src, base):
         dest = os.path.join(TOOLS_DIR, base)
@@ -1203,6 +1426,8 @@ class App(tk.Tk):
                     self.status.set(text)
                 elif kind == "refresh":
                     self._refresh_components()
+                elif kind == "appupdate":
+                    self._show_app_update(payload)
                 elif kind == "err":
                     self._log(payload, "err")
                 elif kind == "done":
@@ -1311,7 +1536,8 @@ class App(tk.Tk):
         if not self._dialog("Reset every option to its default?", ("Reset", "Cancel")):
             return
         for key, default in DEFAULTS.items():
-            self.v[key].set(default)
+            if key not in PERSISTENT_KEYS:
+                self.v[key].set(default)
 
     def _paste(self):
         try:
