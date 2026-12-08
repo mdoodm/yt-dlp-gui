@@ -545,6 +545,7 @@ class App(tk.Tk):
         self._refresh_components()
         self._check_tools()
 
+        self._restore_queue()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(100, self._poll)
         if not self.v["auto_update_asked"].get():
@@ -1622,6 +1623,7 @@ class App(tk.Tk):
         self.queue_title.pack(side="left")
         ttk.Button(head, text="Clear finished", style="Link.TButton",
                    command=self._clear_finished).pack(side="right")
+        self.retry_all = ttk.Button(head, text="Retry all", style="Accent.Link.TButton", command=self._retry_all)
         holder = ttk.Frame(self.queue_box)
         holder.pack(fill="x")
         holder.columnconfigure(0, weight=1)
@@ -1654,15 +1656,16 @@ class App(tk.Tk):
         title = ttk.Label(row, text=self._short(url), anchor="w", width=1)
         title.grid(row=0, column=0, sticky="ew")
         status = ttk.Label(row, text="Waiting", style="Muted.TLabel", anchor="e")
-        status.grid(row=0, column=1, padx=(10, 6))
+        status.grid(row=0, column=1, padx=(10, 2))
         item = {"url": url, "state": "queued", "title": url, "row": row, "label": title, "status": status}
+        retry = ttk.Button(row, text="Retry", style="Accent.Link.TButton", command=lambda it=item: self._retry(it))
+        item["retry"] = retry  # shown only for failed or stopped rows
         btn = ttk.Button(row, text="\u2715", style="Link.TButton", width=3,
                          command=lambda it=item: self._dismiss(it))
-        btn.grid(row=0, column=2)
+        btn.grid(row=0, column=3)
         slot = tk.Frame(row, height=max(5, int(6 * self.scale)), background=FIELD)  # clam ignores thickness
-        slot.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(5, 0))
+        slot.grid(row=1, column=0, columnspan=4, sticky="ew", pady=(5, 0))
         bar = tk.Frame(slot, background=ACCENT)  # the fill; its width is the percentage
-        bar.place(x=0, y=0, relwidth=0.0, relheight=1)
         item["bar"] = bar
         item["btn"] = btn
         row.pack(fill="x")
@@ -1670,6 +1673,7 @@ class App(tk.Tk):
         if not self.queue_box.winfo_ismapped():
             self.queue_box.pack(fill="x")
         self._update_queue_title()
+        self._save_queue()
         return item
 
     @staticmethod
@@ -1682,6 +1686,11 @@ class App(tk.Tk):
             colour = {"done": LOG_OK, "failed": LOG_ERR, "stopped": MUTED}.get(state, MUTED)
             item["status"].configure(foreground=colour)
             item["bar"].configure(background={"done": LOG_OK, "failed": LOG_ERR}.get(state, ACCENT))
+            if state in ("failed", "stopped"):
+                item["retry"].grid(row=0, column=2)
+            else:
+                item["retry"].grid_remove()
+            self._save_queue()
             item["btn"].configure(text="\u2715")
         if status is not None:
             item["status"].configure(text=status)
@@ -1689,7 +1698,10 @@ class App(tk.Tk):
             item["title"] = title
             item["label"].configure(text=self._short(title))
         if progress is not None:
-            item["bar"].place_configure(relwidth=max(0.0, min(progress, 100.0)) / 100)
+            if progress <= 0:
+                item["bar"].place_forget()  # a zero-width place still draws a 1 px sliver
+            else:
+                item["bar"].place(x=0, y=0, relheight=1, relwidth=min(progress, 100.0) / 100)
         self._update_queue_title()
 
     def _update_queue_title(self):
@@ -1700,6 +1712,10 @@ class App(tk.Tk):
         if n("failed"):
             parts.append(f"{n('failed')} failed")
         self.queue_title.configure(text="Queue" + (" \u2014 " + ", ".join(parts) if parts else ""))
+        if any(i["state"] in ("failed", "stopped") for i in self.items):
+            self.retry_all.pack(side="right", padx=(0, 8))
+        else:
+            self.retry_all.pack_forget()
 
     def _dismiss(self, item):
         """The row's button: stop it if it is running, otherwise remove it."""
@@ -1712,6 +1728,63 @@ class App(tk.Tk):
         if not self.items:
             self.queue_box.pack_forget()
         self._update_queue_title()
+        self._save_queue()
+
+    def _retry(self, item):
+        if item["state"] not in ("failed", "stopped"):
+            return
+        item["error"] = None
+        self._item_update(item, state="queued", status="Waiting", progress=0)
+        self._pump_queue()
+
+    def _retry_all(self):
+        for item in self.items:
+            if item["state"] in ("failed", "stopped"):
+                item["error"] = None
+                self._item_update(item, state="queued", status="Waiting", progress=0)
+        self._pump_queue()
+
+    def _queue_file(self):
+        return os.path.join(os.path.dirname(SETTINGS_FILE), "queue.json")
+
+    def _save_queue(self):
+        if getattr(self, "_restoring", False):
+            return
+        data = [{"url": i["url"], "state": i["state"], "title": i["title"],
+                 "status": i["status"].cget("text"), "error": i.get("error")} for i in self.items[-200:]]
+        try:
+            os.makedirs(os.path.dirname(self._queue_file()), exist_ok=True)
+            with open(self._queue_file(), "w", encoding="utf-8") as fh:
+                json.dump({"items": data}, fh, indent=1)
+        except OSError:
+            pass
+
+    def _restore_queue(self):
+        """Bring back the previous session's rows. Unfinished ones wait for Retry, nothing starts by itself."""
+        try:
+            with open(self._queue_file(), encoding="utf-8") as fh:
+                saved = json.load(fh).get("items", [])
+        except (OSError, ValueError, AttributeError):
+            return
+        self._restoring = True
+        try:
+            for d in saved:
+                if not isinstance(d, dict) or not isinstance(d.get("url"), str):
+                    continue
+                item = self._enqueue(d["url"])
+                state = d.get("state")
+                item["error"] = d.get("error")
+                if state in ("done", "failed"):
+                    self._item_update(item, state=state, status=d.get("status") or state.title(),
+                                      title=d.get("title"), progress=100 if state == "done" else None)
+                else:  # was waiting or running when the app closed
+                    interrupted = state == "running"
+                    self._item_update(item, state="stopped",
+                                      status="Interrupted" if interrupted else "Not started",
+                                      title=d.get("title") if interrupted else None)
+        finally:
+            self._restoring = False
+        self._save_queue()
 
     def _clear_finished(self):
         for item in [i for i in self.items if i["state"] in ("done", "failed", "stopped")]:
@@ -1878,7 +1951,8 @@ class App(tk.Tk):
     def _on_close(self):
         if self.busy and not self._dialog("A download is running. Stop it and quit?", ("Stop and quit", "Keep running")):
             return
-        self._stop()
+        self._stop_current()  # waiting links stay in the queue for next time
+        self._save_queue()
         self._save_settings()
         self.destroy()
 
