@@ -21,6 +21,7 @@ import platform
 import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
 import time
 import tkinter as tk
@@ -40,6 +41,8 @@ FROZEN = getattr(sys, "frozen", False)  # True when running as the PyInstaller .
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else sys.argv[0]))
 BUNDLE_DIR = getattr(sys, "_MEIPASS", APP_DIR)  # files packed inside the .exe
 WINDOWS = sys.platform == "win32"
+APP_ID = "io.github.mdoodm.YtDlpGui"
+FLATPAK = os.path.exists("/.flatpak-info")  # running inside the Flatpak sandbox
 EXE = ".exe" if WINDOWS else ""
 ARM = platform.machine().lower() in ("aarch64", "arm64")
 CONFIG_DIR = (os.environ.get("APPDATA", str(Path.home())) if WINDOWS else
@@ -182,6 +185,44 @@ def age_days(iso_stamp):
     return (datetime.now(timezone.utc) - then).days
 
 
+def kill_tree(proc):
+    """Stop a process and its children (yt-dlp starts ffmpeg)."""
+    if not proc:
+        return
+    try:
+        if WINDOWS:
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                           capture_output=True, creationflags=CREATE_NO_WINDOW)
+        else:
+            os.killpg(proc.pid, signal.SIGTERM)  # started in its own session
+    except OSError:
+        pass
+
+
+def _gvariant_str(text):
+    return "'" + text.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def desktop_notify(title, body):
+    """A desktop notification through the freedesktop portal (works in the Flatpak), else notify-send."""
+    def run():
+        try:
+            if shutil.which("gdbus"):
+                done = subprocess.run(
+                    ["gdbus", "call", "--session", "--dest", "org.freedesktop.portal.Desktop",
+                     "--object-path", "/org/freedesktop/portal/desktop",
+                     "--method", "org.freedesktop.portal.Notification.AddNotification", "yt-dlp-gui-finished",
+                     f"{{'title': <{_gvariant_str(title)}>, 'body': <{_gvariant_str(body)}>}}"],
+                    capture_output=True, timeout=10)
+                if done.returncode == 0:
+                    return
+            if shutil.which("notify-send"):
+                subprocess.run(["notify-send", "--app-name", APP_NAME, title, body], capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    threading.Thread(target=run, daemon=True).start()
+
+
 def open_path(path):
     """Show a folder in the system file manager."""
     if WINDOWS:
@@ -192,6 +233,7 @@ def open_path(path):
 
 
 PROGRESS_RE = re.compile(r"^\[download\]\s+(\d+(?:\.\d+)?)%")
+LINK_RE = re.compile(r"https?://[^\s<>\"']+")
 DEST_RE = re.compile(r"^\[(?:download|Merger|ExtractAudio)\][^\n]*?(?:Destination: |into \")(.+?)\"?$")
 ITEM_RE = re.compile(r"^\[download\] Downloading (?:item|video) (\d+) of (\d+)")
 
@@ -275,9 +317,15 @@ DEFAULTS = {
     "auto_update": False,
     "auto_update_asked": False,
     "last_update_check": "0",
+    # Downloads
+    "parallel": "1",
+    "thumbnails": True,
+    "notify": True,
+    "watch_clipboard": True,
 }
 # Remembered across "Reset all options", which only covers the download options
-PERSISTENT_KEYS = ("advanced_mode", "log_open", "auto_update", "auto_update_asked", "last_update_check")
+PERSISTENT_KEYS = ("advanced_mode", "log_open", "auto_update", "auto_update_asked", "last_update_check",
+                   "parallel", "thumbnails", "notify", "watch_clipboard")
 SIMPLE_TABS = ("General", "Format")
 SECRET_KEYS = ("password", "twofactor", "video_password")  # never written to settings.json
 SECRET_FLAGS = ("-p", "--password", "-2", "--twofactor", "--video-password")
@@ -1318,8 +1366,8 @@ class App(tk.Tk):
         self.progress["value"] = 0
         self.progress.grid()
         self.status.set(label + "\u2026")
-        if not self.v["log_open"].get() and not self.current:
-            self._show_log(True)  # downloads report in the queue; the log opens on demand
+        if not self.v["log_open"].get():
+            self._show_log(True)
         self._set_running(True)
         threading.Thread(target=target, args=args, daemon=True).start()
 
@@ -1328,10 +1376,14 @@ class App(tk.Tk):
             self._log("> " + cmd_text(mask_secrets(cmd)), "info")
         self._start(label, self._worker, cmd)
 
+    @staticmethod
+    def _tool_env():
+        # Put our bin folders first so yt-dlp finds the installed ffmpeg and Deno
+        return dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1",
+                    PATH=os.pathsep.join(tool_dirs() + [os.environ.get("PATH", "")]))
+
     def _worker(self, cmd):
-        # Put our bin folder first so yt-dlp finds the bundled ffmpeg and Deno
-        env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1",
-                   PATH=os.pathsep.join(tool_dirs() + [os.environ.get("PATH", "")]))
+        env = self._tool_env()
         try:
             self.proc = subprocess.Popen(
                 cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
@@ -1442,7 +1494,7 @@ class App(tk.Tk):
         self.q.put(("done", 0))
 
     def _check_updates(self, manual=False):
-        if self.busy:
+        if self.busy or self.running:
             if manual:
                 self._dialog("Wait for the current job to finish, then check again.")
             return
@@ -1451,7 +1503,7 @@ class App(tk.Tk):
         self._start("Checking for updates", self._update_worker, manual)
 
     def _maybe_auto_update(self):
-        if not self.v["auto_update"].get() or self.busy:
+        if not self.v["auto_update"].get() or self.busy or self.running:
             return
         try:
             last = float(self.v["last_update_check"].get())
@@ -1506,6 +1558,14 @@ class App(tk.Tk):
                     self._refresh_components()
                 elif kind == "appupdate":
                     self._show_app_update(payload)
+                elif kind == "iline":
+                    self._handle_iline(*payload)
+                elif kind == "idone":
+                    self._item_done(*payload)
+                elif kind == "meta":
+                    self._apply_meta(*payload)
+                elif kind == "thumb":
+                    self._apply_thumb(*payload)
                 elif kind == "err":
                     self._log(payload, "err")
                 elif kind == "done":
@@ -1515,38 +1575,14 @@ class App(tk.Tk):
         self.after(100, self._poll)
 
     def _handle_line(self, line):
-        if not line.strip():
-            return
-        item = self.current
-        m = PROGRESS_RE.match(line)
-        if m:
-            self.progress["value"] = float(m.group(1))
-            self.status.set(self._item_prefix + line[len("[download]"):].strip())
-            if item:
-                self._item_update(item, status=self._item_prefix + line[len("[download]"):].strip(),
-                                  progress=float(m.group(1)))
-            self._log(line, live=True)  # one line that updates in place
-            return
-        m = ITEM_RE.match(line)
-        if m:
-            self._item_prefix = f"Item {m.group(1)}/{m.group(2)}: "
-        tag = "err" if line.startswith("ERROR") else None
-        if item:
-            if tag:
-                item["error"] = re.sub(r"^ERROR:\s*(\[[^\]]*\]\s*)?", "", line)
-            d = DEST_RE.match(line)
-            if d:
-                name = os.path.splitext(os.path.basename(d.group(1)))[0]
-                self._item_update(item, title=re.sub(r"\.f\d+$", "", name))  # drop yt-dlp's per-format suffix
-        self._log(line, tag)
-
-    _item_prefix = ""
+        """Output of a one-off job (listing formats, setup)."""
+        if line.strip():
+            self._log(line, "err" if line.startswith("ERROR") else None)
 
     def _finish(self, rc):
         self.proc = None
         self.busy = False
-        self._item_prefix = ""
-        self._set_running(False)
+        self._refresh_controls()
         if self.cancelled:
             self.status.set("Stopped")
             self._log("Stopped by user.", "err")
@@ -1557,25 +1593,17 @@ class App(tk.Tk):
         else:
             self.status.set(f"Finished with errors (exit code {rc})")
             self._log(f"Process exited with code {rc}.", "err")
-        item, self.current = self.current, None
-        if item:
-            self._finish_item(item, rc)
-            if any(i["state"] == "queued" for i in self.items):
-                self.status.set("Downloading next\u2026")
-                self.after(100, self._pump_queue)
-            else:
-                done = sum(i["state"] == "done" for i in self.items)
-                failed = sum(i["state"] == "failed" for i in self.items)
-                self.status.set(f"Finished: {done} downloaded" + (f", {failed} failed" if failed else ""))
         self._on_change()
-        if not item and any(i["state"] == "queued" for i in self.items):
-            self.after(100, self._pump_queue)  # links added while a setup job was running
+        self._pump_queue()  # links added while this job was running
 
     def _set_running(self, running):
-        state = "disabled" if running else "normal"
-        for b in (self.btn_formats, self.btn_get):
-            b.configure(state=state)
-        self.btn_stop.configure(state="normal" if running else "disabled")
+        self._refresh_controls()
+
+    def _refresh_controls(self):
+        working = self.busy or bool(self.running)
+        self.btn_formats.configure(state="disabled" if self.busy or not self._get_urls() else "normal")
+        self.btn_get.configure(state="disabled" if working else "normal")
+        self.btn_stop.configure(state="normal" if working else "disabled")
 
     def _require_ytdlp(self):
         exe = self._resolve_ytdlp()
@@ -1593,13 +1621,45 @@ class App(tk.Tk):
         if not self._require_ytdlp():
             return
         out = self._val("output_dir")
-        if out:
-            os.makedirs(out, exist_ok=True)
+        if out and not self._ensure_writable(out):
+            return
         self._save_settings()
-        for url in urls:
-            self._enqueue(url)
+        waiting = {i["url"] for i in self.items if i["state"] in ("queued", "running")}
+        fresh = [u for u in dict.fromkeys(urls) if u not in waiting]
+        for url in fresh:
+            self._fetch_meta(self._enqueue(url))
+        if len(fresh) < len(urls):
+            self.status.set("Already in the queue: " + str(len(urls) - len(fresh)) + " link"
+                            + ("s" if len(urls) - len(fresh) != 1 else ""))
         self._clear_urls()
         self._pump_queue()
+
+    def _ensure_writable(self, path):
+        """True if downloads can go into this folder; otherwise say why and how to fix it."""
+        try:
+            os.makedirs(path, exist_ok=True)
+            probe = os.path.join(path, ".yt-dlp-gui-write-test")
+            open(probe, "w").close()
+            os.remove(probe)
+            return True
+        except OSError as e:
+            if FLATPAK:
+                cmd = f"flatpak override --user --filesystem={shlex.quote(path)} {APP_ID}"
+                pick = self._dialog(
+                    f"The Flatpak sandbox doesn't allow writing to\n{path}\n\nIt can write to Downloads, "
+                    "Videos and Music. Choose a folder inside one of those, or allow this folder by running "
+                    f"this in a terminal and restarting the app:\n\n{cmd}",
+                    ("Choose folder", "Copy command", "Cancel"), choice=True)
+                if pick == 1:
+                    self.clipboard_clear()
+                    self.clipboard_append(cmd)
+                    self.status.set("Copied the command. Run it in a terminal, then restart the app.")
+            else:
+                pick = self._dialog(f"Can't write to {path}\n({e.strerror or e}).\n\nChoose another folder.",
+                                    ("Choose folder", "Cancel"), choice=True)
+            if pick == 0:
+                self._browse_output()
+            return False
 
     def _list_formats(self):
         urls = self._get_urls()
@@ -1613,9 +1673,13 @@ class App(tk.Tk):
 
     # ------------------------------------------------------------ queue
     def _build_queue(self, parent):
-        """One row per link: title, live status and its own progress bar."""
+        """One row per link: thumbnail, title, live status and its own progress bar."""
         self.items = []
-        self.current = None
+        self.running = []
+        self._batch = {"done": 0, "failed": 0}
+        self._batch_active = False  # true from the first start until the queue runs dry
+        self._item_count = 0
+        self._meta_slots = threading.Semaphore(2)  # at most two metadata lookups at a time
         self.queue_box = ttk.Frame(parent)  # packed once the first link is queued
         head = ttk.Frame(self.queue_box)
         head.pack(fill="x", pady=(12, 2))
@@ -1651,20 +1715,23 @@ class App(tk.Tk):
         self._scrollers.append(self.queue_canvas)
 
     def _enqueue(self, url):
+        self._item_count += 1
         row = ttk.Frame(self.queue_rows, padding=(0, 5))
-        row.columnconfigure(0, weight=1)
+        row.columnconfigure(1, weight=1)
+        thumb = tk.Label(row, background=BG, borderwidth=0)  # gridded once a thumbnail arrives
         title = ttk.Label(row, text=self._short(url), anchor="w", width=1)
-        title.grid(row=0, column=0, sticky="ew")
+        title.grid(row=0, column=1, sticky="ew")
         status = ttk.Label(row, text="Waiting", style="Muted.TLabel", anchor="e")
-        status.grid(row=0, column=1, padx=(10, 2))
-        item = {"url": url, "state": "queued", "title": url, "row": row, "label": title, "status": status}
+        status.grid(row=0, column=2, padx=(10, 2))
+        item = {"url": url, "state": "queued", "title": url, "row": row, "label": title, "status": status,
+                "n": self._item_count, "thumb": thumb, "cancelled": False, "prefix": "", "proc": None}
         retry = ttk.Button(row, text="Retry", style="Accent.Link.TButton", command=lambda it=item: self._retry(it))
         item["retry"] = retry  # shown only for failed or stopped rows
         btn = ttk.Button(row, text="\u2715", style="Link.TButton", width=3,
                          command=lambda it=item: self._dismiss(it))
-        btn.grid(row=0, column=3)
+        btn.grid(row=0, column=4)
         slot = tk.Frame(row, height=max(5, int(6 * self.scale)), background=FIELD)  # clam ignores thickness
-        slot.grid(row=1, column=0, columnspan=4, sticky="ew", pady=(5, 0))
+        slot.grid(row=1, column=0, columnspan=5, sticky="ew", pady=(5, 0))
         bar = tk.Frame(slot, background=ACCENT)  # the fill; its width is the percentage
         item["bar"] = bar
         item["btn"] = btn
@@ -1685,13 +1752,13 @@ class App(tk.Tk):
             item["state"] = state
             colour = {"done": LOG_OK, "failed": LOG_ERR, "stopped": MUTED}.get(state, MUTED)
             item["status"].configure(foreground=colour)
+            item["btn"].configure(text="\u2715")
             item["bar"].configure(background={"done": LOG_OK, "failed": LOG_ERR}.get(state, ACCENT))
             if state in ("failed", "stopped"):
-                item["retry"].grid(row=0, column=2)
+                item["retry"].grid(row=0, column=3)
             else:
                 item["retry"].grid_remove()
             self._save_queue()
-            item["btn"].configure(text="\u2715")
         if status is not None:
             item["status"].configure(text=status)
         if title:
@@ -1706,9 +1773,10 @@ class App(tk.Tk):
 
     def _update_queue_title(self):
         n = lambda st: sum(i["state"] == st for i in self.items)
-        parts = [f"{n('done')} done"] if n("done") else []
-        if n("queued") + (1 if self.current else 0):
-            parts.insert(0, f"{n('queued') + (1 if self.current else 0)} to go")
+        to_go = n("queued") + len(self.running)
+        parts = [f"{to_go} to go"] if to_go else []
+        if n("done"):
+            parts.append(f"{n('done')} done")
         if n("failed"):
             parts.append(f"{n('failed')} failed")
         self.queue_title.configure(text="Queue" + (" \u2014 " + ", ".join(parts) if parts else ""))
@@ -1719,8 +1787,8 @@ class App(tk.Tk):
 
     def _dismiss(self, item):
         """The row's button: stop it if it is running, otherwise remove it."""
-        if item is self.current:
-            self._stop_current()
+        if item in self.running:
+            self._stop_item(item)
             return
         item["row"].destroy()
         if item in self.items:
@@ -1790,26 +1858,218 @@ class App(tk.Tk):
         for item in [i for i in self.items if i["state"] in ("done", "failed", "stopped")]:
             self._dismiss(item)
 
+    def _parallel(self):
+        try:
+            return max(1, min(3, int(self.v["parallel"].get())))
+        except ValueError:
+            return 1
+
     def _pump_queue(self):
-        """Start the next waiting link, one process at a time."""
+        """Start waiting links until the 'downloads at once' limit is reached."""
         if self.busy:
+            return  # a one-off job is running; _finish calls this again
+        while len(self.running) < self._parallel():
+            nxt = next((i for i in self.items if i["state"] == "queued"), None)
+            if not nxt:
+                break
+            if not self._batch_active:
+                self._batch = {"done": 0, "failed": 0}
+                self._batch_active = True
+            self._start_item(nxt)
+
+    def _start_item(self, item):
+        item["cancelled"] = False
+        item["prefix"] = ""
+        item["error"] = None
+        self.running.append(item)
+        self._item_update(item, state="running", status="Starting\u2026")
+        cmd = self._build_cmd([item["url"]])
+        self._log("> " + cmd_text(mask_secrets(cmd)), "info")
+        threading.Thread(target=self._item_worker, args=(item, cmd), daemon=True).start()
+        self._refresh_controls()
+        self._update_run_status()
+
+    def _item_worker(self, item, cmd):
+        try:
+            proc = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                text=True, encoding="utf-8", errors="replace", env=self._tool_env(),
+                creationflags=CREATE_NO_WINDOW, start_new_session=not WINDOWS)
+        except OSError as e:
+            self.q.put(("err", f"Could not start {cmd[0]}: {e}"))
+            item["error"] = str(e)
+            self.q.put(("idone", (item, -1)))
             return
-        nxt = next((i for i in self.items if i["state"] == "queued"), None)
-        if not nxt:
+        item["proc"] = proc
+        if item["cancelled"]:  # Stop was pressed before the process existed
+            kill_tree(proc)
+        for line in proc.stdout:
+            self.q.put(("iline", (item, line.rstrip("\r\n"))))
+        self.q.put(("idone", (item, proc.wait())))
+
+    def _handle_iline(self, item, line):
+        if not line.strip():
             return
-        self.current = nxt
-        self._item_update(nxt, state="running", status="Starting\u2026")
-        self._run(self._build_cmd([nxt["url"]]), "Downloading")
-        self.progress.grid_remove()  # each row has its own bar
+        m = PROGRESS_RE.match(line)
+        if m:
+            detail = item["prefix"] + line[len("[download]"):].strip()
+            self._item_update(item, status=detail, progress=float(m.group(1)))
+            if len(self.running) == 1:  # with several at once the log would only be noise
+                self.status.set(detail)
+                self._log(line, live=True)  # one line that updates in place
+            return
+        m = ITEM_RE.match(line)
+        if m:
+            item["prefix"] = f"Item {m.group(1)}/{m.group(2)}: "
+        tag = "err" if line.startswith("ERROR") else None
+        if tag:
+            item["error"] = re.sub(r"^ERROR:\s*(\[[^\]]*\]\s*)?", "", line)
+        d = DEST_RE.match(line)
+        if d:
+            name = os.path.splitext(os.path.basename(d.group(1)))[0]
+            self._item_update(item, title=re.sub(r"\.f\d+$", "", name))  # drop yt-dlp's per-format suffix
+        self._log((f"[{item['n']}] " if len(self.running) > 1 else "") + line, tag)
+
+    def _update_run_status(self):
+        waiting = sum(i["state"] == "queued" for i in self.items)
+        if len(self.running) > 1 or (self.running and waiting):
+            self.status.set(f"Downloading {len(self.running)} at once" + (f", {waiting} waiting" if waiting else ""))
 
     def _finish_item(self, item, rc):
-        if self.cancelled:
+        if item["cancelled"]:
             self._item_update(item, state="stopped", status="Stopped")
         elif rc == 0:
             self._item_update(item, state="done", status="Done", progress=100)
         else:
             why = item.get("error") or f"exit code {rc}"
             self._item_update(item, state="failed", status="Failed: " + self._short(why, 60))
+
+    def _item_done(self, item, rc):
+        item["proc"] = None
+        if item in self.running:
+            self.running.remove(item)
+        if item not in self.items:  # removed while it was stopping
+            self._refresh_controls()
+            return
+        self._finish_item(item, rc)
+        if item["state"] in ("done", "failed"):
+            self._batch[item["state"]] += 1
+        self._refresh_controls()
+        if any(i["state"] == "queued" for i in self.items):
+            self.after(50, self._pump_queue)
+            self._update_run_status()
+        elif not self.running:
+            self._batch_active = False
+            done, failed = self._batch["done"], self._batch["failed"]
+            if done or failed:
+                text = f"Finished: {done} downloaded" + (f", {failed} failed" if failed else "")
+                self.status.set(text)
+                self._notify_finished(text)
+            else:
+                self.status.set("Stopped")
+        self._on_change()
+
+    # --- thumbnails and titles while a link waits
+    def _ffmpeg_exe(self):
+        own = self._val("ffmpeg_path")
+        if own:
+            exe = os.path.join(own, "ffmpeg" + EXE)
+            return exe if os.path.isfile(exe) else None
+        return find_tool("ffmpeg")
+
+    def _fetch_meta(self, item):
+        exe = self._resolve_ytdlp()
+        if not exe or not self.v["thumbnails"].get():
+            return
+        cmd = exe + self._common_args() + [
+            "--skip-download", "--no-warnings", "--playlist-items", "1",
+            "--print", "%(playlist_title|)s\t%(title)s\t%(thumbnail)s", "--", item["url"]]
+        threading.Thread(target=self._meta_worker, args=(item, cmd, self._ffmpeg_exe(), self._tool_env()),
+                         daemon=True).start()
+
+    def _meta_worker(self, item, cmd, ffmpeg, env):
+        with self._meta_slots:
+            try:
+                out = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                     timeout=60, env=env, stdin=subprocess.DEVNULL,
+                                     creationflags=CREATE_NO_WINDOW, start_new_session=not WINDOWS).stdout
+            except (OSError, subprocess.SubprocessError):
+                return
+            rows = [r.split("\t") for r in out.splitlines() if r.count("\t") == 2]
+            if not rows:
+                return
+            playlist, title, thumb = (("" if v == "NA" else v) for v in rows[0])
+            label = f"Playlist: {playlist}" if playlist else title
+            if label:
+                self.q.put(("meta", (item, label)))
+            if ffmpeg and thumb.startswith("http"):
+                path = self._thumb_png(thumb, ffmpeg)
+                if path:
+                    self.q.put(("thumb", (item, path)))
+
+    @staticmethod
+    def _thumb_png(url, ffmpeg):
+        """Download a thumbnail and make a small PNG (Tk can't read JPEG or WebP)."""
+        raw = out = None
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "yt-dlp-gui"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                data = r.read(5_000_000)
+            fd, raw = tempfile.mkstemp(suffix=".img")
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+            fd, out = tempfile.mkstemp(suffix=".png")
+            os.close(fd)
+            done = subprocess.run([ffmpeg, "-y", "-loglevel", "error", "-i", raw, "-vf", "scale=64:-2",
+                                   "-frames:v", "1", out], capture_output=True, timeout=30,
+                                  creationflags=CREATE_NO_WINDOW)
+            if done.returncode == 0 and os.path.getsize(out) > 0:
+                result, out = out, None
+                return result
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
+        finally:
+            for f in (raw, out):
+                if f and os.path.exists(f):
+                    os.remove(f)
+        return None
+
+    def _apply_meta(self, item, label):
+        if item in self.items and item["title"] == item["url"]:  # the download's own title wins once it has one
+            self._item_update(item, title=label)
+
+    def _apply_thumb(self, item, path):
+        try:
+            img = tk.PhotoImage(master=self, file=path)
+        except tk.TclError:
+            img = None
+        finally:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        if img and item in self.items and item["row"].winfo_exists():
+            item["img"] = img  # keep a reference or Tk drops it
+            item["thumb"].configure(image=img)
+            item["thumb"].grid(row=0, column=0, padx=(0, 10))
+
+    def _notify_finished(self, text):
+        if not self.v["notify"].get() or self.focus_displayof() is not None:
+            return  # you're looking at the window already
+        if WINDOWS:
+            try:
+                import ctypes
+
+                class FLASHWINFO(ctypes.Structure):
+                    _fields_ = [("cbSize", ctypes.c_uint), ("hwnd", ctypes.c_void_p), ("dwFlags", ctypes.c_uint),
+                                ("uCount", ctypes.c_uint), ("dwTimeout", ctypes.c_uint)]
+                hwnd = ctypes.windll.user32.GetParent(self.winfo_id())
+                info = FLASHWINFO(ctypes.sizeof(FLASHWINFO), hwnd, 0x0F, 0, 0)  # flash until the window is focused
+                ctypes.windll.user32.FlashWindowEx(ctypes.byref(info))
+            except Exception:
+                pass
+        else:
+            desktop_notify(APP_NAME, text)
 
     def _need_link(self):
         self.status.set("Paste a link to start.")
@@ -1820,27 +2080,27 @@ class App(tk.Tk):
         if not names:
             self._dialog("Tick at least one component to install.")
             return
+        if self.running:
+            self._dialog("Wait for the downloads to finish, then install.")
+            return
         self._start("Downloading " + ", ".join(names), self._components_worker, names)
 
     def _stop(self):
-        """Stop everything: the running link and all that are waiting."""
+        """Stop everything: running links, waiting links and any setup job."""
         for item in self.items:
             if item["state"] == "queued":
                 self._item_update(item, state="stopped", status="Stopped")
-        self._stop_current()
+        for item in list(self.running):
+            self._stop_item(item)
+        self._stop_job()
 
-    def _stop_current(self):
+    def _stop_job(self):
         self.cancelled = True
-        if self.proc:
-            # Kill the whole process tree so child processes such as ffmpeg stop too
-            if WINDOWS:
-                subprocess.run(["taskkill", "/PID", str(self.proc.pid), "/T", "/F"],
-                               capture_output=True, creationflags=CREATE_NO_WINDOW)
-            else:
-                try:
-                    os.killpg(self.proc.pid, signal.SIGTERM)  # started in its own session
-                except OSError:
-                    pass
+        kill_tree(self.proc)
+
+    def _stop_item(self, item):
+        item["cancelled"] = True
+        kill_tree(item.get("proc"))
 
     def _open_folder(self):
         out = self._val("output_dir")
@@ -1856,28 +2116,31 @@ class App(tk.Tk):
             if key not in PERSISTENT_KEYS:
                 self.v[key].set(default)
 
-    def _dialog(self, message, buttons=("OK",)):
-        """Small dark modal dialog. Returns True if the first button was chosen."""
+    def _dialog(self, message, buttons=("OK",), choice=False):
+        """Small dark modal dialog. Returns True if the first button was chosen.
+
+        With choice=True it returns the index of the chosen button instead (-1 if dismissed).
+        """
         top = tk.Toplevel(self, background=SURFACE, padx=22, pady=18)
         top.title(APP_NAME)
         top.transient(self)
         top.resizable(False, False)
-        result = {"ok": False}
-        ttk.Label(top, text=message, style="Tab.TLabel", wraplength=int(380 * self.scale),
+        result = {"ok": -1 if choice else False}
+        ttk.Label(top, text=message, style="Tab.TLabel", wraplength=int(420 * self.scale),
                   justify="left").pack(anchor="w")
         row = ttk.Frame(top, style="Tab.TFrame")
         row.pack(anchor="e", pady=(18, 0))
 
-        def close(ok):
-            result["ok"] = ok
+        def close(value):
+            result["ok"] = value
             top.destroy()
         for i, text in enumerate(buttons):
             b = ttk.Button(row, text=text, style="Accent.TButton" if i == 0 and len(buttons) > 1 else "TButton",
-                           command=lambda ok=(i == 0): close(ok))
+                           command=lambda i=i: close(i if choice else i == 0))
             b.pack(side="left", padx=(0 if i == 0 else 8, 0))
             if i == len(buttons) - 1:
                 b.focus_set()  # safest choice gets keyboard focus
-        top.bind("<Escape>", lambda e: close(False))
+        top.bind("<Escape>", lambda e: close(-1 if choice else False))
         dark_title_bar(top)
         top.update_idletasks()
         x = self.winfo_rootx() + (self.winfo_width() - top.winfo_width()) // 2
@@ -1949,9 +2212,12 @@ class App(tk.Tk):
             self._log(f"Could not save settings: {e}", "err")
 
     def _on_close(self):
-        if self.busy and not self._dialog("A download is running. Stop it and quit?", ("Stop and quit", "Keep running")):
+        if (self.busy or self.running) and not self._dialog("A download is running. Stop it and quit?",
+                                                            ("Stop and quit", "Keep running")):
             return
-        self._stop_current()  # waiting links stay in the queue for next time
+        for item in list(self.running):  # waiting links stay in the queue for next time
+            self._stop_item(item)
+        self._stop_job()
         self._save_queue()
         self._save_settings()
         self.destroy()
