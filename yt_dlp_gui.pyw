@@ -1,9 +1,13 @@
-"""yt-dlp GUI - a Tkinter front end for yt-dlp on Windows.
+"""yt-dlp GUI - a Tkinter front end for yt-dlp on Windows and Linux.
 
-Double-click this .pyw file to run it without a console window, or build a
+Windows: double-click this .pyw file to run it without a console window, or build a
 standalone .exe with build.bat. Settings are saved to
 %APPDATA%\\yt-dlp-gui\\settings.json; downloaded tools (yt-dlp, ffmpeg, Deno)
 go to a "bin" folder next to the app.
+
+Linux: run it with python3 (needs Tk), or install the Flatpak (see flatpak/). Settings
+are saved to $XDG_CONFIG_HOME/yt-dlp-gui/settings.json; downloaded tools go to
+$XDG_DATA_HOME/yt-dlp-gui/bin unless a "bin" folder next to the app is writable.
 """
 import importlib.util
 import json
@@ -12,8 +16,11 @@ import queue
 import re
 import shlex
 import shutil
+import signal
+import platform
 import subprocess
 import sys
+import tarfile
 import threading
 import tkinter as tk
 import urllib.request
@@ -25,36 +32,51 @@ APP_NAME = "yt-dlp GUI"
 FROZEN = getattr(sys, "frozen", False)  # True when running as the PyInstaller .exe
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else sys.argv[0]))
 BUNDLE_DIR = getattr(sys, "_MEIPASS", APP_DIR)  # files packed inside the .exe
-SETTINGS_FILE = os.path.join(
-    os.environ.get("APPDATA", str(Path.home())), "yt-dlp-gui", "settings.json"
-)
+WINDOWS = sys.platform == "win32"
+EXE = ".exe" if WINDOWS else ""
+ARM = platform.machine().lower() in ("aarch64", "arm64")
+CONFIG_DIR = (os.environ.get("APPDATA", str(Path.home())) if WINDOWS else
+              os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config"))
+DATA_DIR = (os.environ.get("LOCALAPPDATA", str(Path.home())) if WINDOWS else
+            os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share"))
+SETTINGS_FILE = os.path.join(CONFIG_DIR, "yt-dlp-gui", "settings.json")
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 # Portable builds of everything yt-dlp needs, fetched by the Setup tab
+_YT = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/"
+_FF = "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/"
+_DENO = "https://github.com/denoland/deno/releases/latest/download/"
+if WINDOWS:
+    _URLS = (_YT + "yt-dlp.exe", _FF + "ffmpeg-master-latest-win64-gpl.zip",
+             _DENO + "deno-x86_64-pc-windows-msvc.zip")
+elif ARM:
+    _URLS = (_YT + "yt-dlp_linux_aarch64", _FF + "ffmpeg-master-latest-linuxarm64-gpl.tar.xz",
+             _DENO + "deno-aarch64-unknown-linux-gnu.zip")
+else:
+    _URLS = (_YT + "yt-dlp_linux", _FF + "ffmpeg-master-latest-linux64-gpl.tar.xz",
+             _DENO + "deno-x86_64-unknown-linux-gnu.zip")
 COMPONENTS = {
     "yt-dlp": {
-        "url": "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe",
-        "files": ["yt-dlp.exe"],
+        "url": _URLS[0],
+        "files": ["yt-dlp" + EXE],
         "desc": "The downloader itself (~25 MB)",
     },
     "ffmpeg": {
-        "url": "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/"
-               "ffmpeg-master-latest-win64-gpl.zip",
-        "files": ["ffmpeg.exe", "ffprobe.exe"],
+        "url": _URLS[1],
+        "files": ["ffmpeg" + EXE, "ffprobe" + EXE],
         "desc": "Merges video + audio, converts audio, embeds subs and art (~200 MB download)",
     },
     "Deno": {
-        "url": "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip",
-        "files": ["deno.exe"],
+        "url": _URLS[2],
+        "files": ["deno" + EXE],
         "desc": "JavaScript runtime yt-dlp needs for YouTube (~45 MB)",
     },
 }
 
 
 def pick_tools_dir():
-    """A portable "bin" folder next to the app, or %LOCALAPPDATA% if that isn't writable."""
-    for d in (os.path.join(APP_DIR, "bin"),
-              os.path.join(os.environ.get("LOCALAPPDATA", str(Path.home())), "yt-dlp-gui", "bin")):
+    """A portable "bin" folder next to the app, or the user data folder if that isn't writable."""
+    for d in (os.path.join(APP_DIR, "bin"), os.path.join(DATA_DIR, "yt-dlp-gui", "bin")):
         try:
             os.makedirs(d, exist_ok=True)
             probe = os.path.join(d, ".write-test")
@@ -71,7 +93,7 @@ TOOLS_DIR = pick_tools_dir()
 
 def find_tool(name):
     for d in (TOOLS_DIR, APP_DIR):
-        p = os.path.join(d, name + ".exe")
+        p = os.path.join(d, name + EXE)
         if os.path.isfile(p):
             return p
     return shutil.which(name)
@@ -79,13 +101,22 @@ def find_tool(name):
 
 def seed_bundled_ytdlp():
     """The .exe build carries yt-dlp.exe; copy it out once so it can be updated in place."""
-    src = os.path.join(BUNDLE_DIR, "yt-dlp.exe")
-    dest = os.path.join(TOOLS_DIR, "yt-dlp.exe")
+    src = os.path.join(BUNDLE_DIR, "yt-dlp" + EXE)
+    dest = os.path.join(TOOLS_DIR, "yt-dlp" + EXE)
     if FROZEN and os.path.isfile(src) and not os.path.isfile(dest):
         try:
             shutil.copy2(src, dest)
         except OSError:
             pass
+
+def open_path(path):
+    """Show a folder in the system file manager."""
+    if WINDOWS:
+        os.startfile(path)
+    else:
+        subprocess.Popen(["xdg-open", path], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
 
 PROGRESS_RE = re.compile(r"^\[download\]\s+(\d+(?:\.\d+)?)%")
 ITEM_RE = re.compile(r"^\[download\] Downloading (?:item|video) (\d+) of (\d+)")
@@ -204,9 +235,16 @@ FIELD_EDGE = "#6b7080"      # 3:1 against the tab surface, so empty fields stay 
 LOG_ERR = "#ff7b72"
 LOG_INFO = "#79b8ff"
 LOG_OK = "#7ee787"
-FONT = ("Segoe UI", 10)
-FONT_BOLD = ("Segoe UI Semibold", 10)
-MONO = ("Cascadia Mono", 9) if sys.getwindowsversion().build >= 22000 else ("Consolas", 10)
+if WINDOWS:
+    FONT = ("Segoe UI", 10)
+    FONT_BOLD = ("Segoe UI Semibold", 10)
+    FONT_TITLE = ("Segoe UI Semibold", 17)
+    MONO = ("Cascadia Mono", 9) if sys.getwindowsversion().build >= 22000 else ("Consolas", 10)
+else:  # Tk falls back to a default font when a family is missing
+    FONT = ("Cantarell", 10)
+    FONT_BOLD = ("Cantarell", 10, "bold")
+    FONT_TITLE = ("Cantarell", 17, "bold")
+    MONO = ("DejaVu Sans Mono", 9)
 
 # 20px checkbox / radio indicators and 40x22 switch (antialiased PNGs, base64)
 ICONS = {
@@ -239,7 +277,7 @@ def apply_dark_theme(win):
 
     s.configure("TLabel", background=BG, foreground=FG)
     s.configure("Muted.TLabel", foreground=MUTED)
-    s.configure("Title.TLabel", font=("Segoe UI Semibold", 17))
+    s.configure("Title.TLabel", font=FONT_TITLE)
     s.configure("TLabelframe", background=BG, bordercolor=BORDER, lightcolor=BG, darkcolor=BG,
                 relief="solid", borderwidth=1)
     s.configure("TLabelframe.Label", background=BG, foreground=MUTED, font=FONT_BOLD)
@@ -334,6 +372,11 @@ def apply_dark_theme(win):
     s.map("Vertical.TScrollbar", background=[("active", HOVER)])
 
 
+def cmd_text(cmd):
+    """An argument list as one copy-pasteable command line for this platform's shell."""
+    return subprocess.list2cmdline(cmd) if WINDOWS else shlex.join(cmd)
+
+
 def mask_secrets(cmd):
     """Copy of an argument list with passwords replaced, for display and logging."""
     out = list(cmd)
@@ -352,6 +395,8 @@ def style_text(widget, **kw):
 
 def dark_title_bar(win):
     """Ask Windows 10 (20H1+) / 11 to draw a dark title bar for this window."""
+    if not WINDOWS:
+        return
     try:
         import ctypes
         win.update_idletasks()
@@ -370,14 +415,18 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(APP_NAME)
-        scale = self.winfo_fpixels("1i") / 96  # Windows display scaling, e.g. 1.25
+        scale = max(1.0, self.winfo_fpixels("1i") / 96)  # display scaling, e.g. 1.25
         w = min(int(940 * scale), self.winfo_screenwidth() - 40)
         h = min(int(860 * scale), self.winfo_screenheight() - 80)
         self.geometry(f"{w}x{h}+{(self.winfo_screenwidth() - w) // 2}+{max(0, (self.winfo_screenheight() - h) // 2 - 20)}")
         self.minsize(int(760 * scale), int(600 * scale))
 
         try:
-            self.iconbitmap(default=os.path.join(BUNDLE_DIR, "icon.ico"))
+            if WINDOWS:
+                self.iconbitmap(default=os.path.join(BUNDLE_DIR, "icon.ico"))
+            else:
+                self._icon = tk.PhotoImage(master=self, file=os.path.join(APP_DIR, "icon.png"))
+                self.iconphoto(True, self._icon)
         except tk.TclError:
             pass
         seed_bundled_ytdlp()
@@ -466,7 +515,9 @@ class App(tk.Tk):
         self._tab_auth(nb)
         self._tab_advanced(nb)
         self._tab_setup(nb)
-        self.bind_all("<MouseWheel>", self._on_wheel)
+        self.bind_all("<MouseWheel>", self._on_wheel)  # Windows, macOS
+        self.bind_all("<Button-4>", self._on_wheel)  # X11 / Wayland
+        self.bind_all("<Button-5>", self._on_wheel)
 
         # Command preview
         cmdf = self.cmd_frame = ttk.LabelFrame(root, text="Command preview", padding=8)
@@ -600,7 +651,11 @@ class App(tk.Tk):
         while w is not None and not isinstance(w, tk.Text):  # text boxes scroll themselves
             if w in self._scrollers:
                 if w.yview() != (0.0, 1.0):
-                    w.yview_scroll(int(-e.delta / 120), "units")
+                    if e.num in (4, 5):  # X11 wheel buttons
+                        step = -1 if e.num == 4 else 1
+                    else:
+                        step = int(-e.delta / 120)
+                    w.yview_scroll(step, "units")
                 return
             w = w.master
 
@@ -775,7 +830,7 @@ class App(tk.Tk):
         f.columnconfigure(2, weight=1)
         loc = ttk.Frame(f, style="Tab.TFrame")
         loc.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(0, 6))
-        ttk.Button(loc, text="Open folder", command=lambda: os.startfile(TOOLS_DIR)).pack(side="right")
+        ttk.Button(loc, text="Open folder", command=lambda: open_path(TOOLS_DIR)).pack(side="right")
         ttk.Label(loc, text=f"Components are stored in  {TOOLS_DIR}", style="Tab.Muted.TLabel",
                   wraplength=int(self.winfo_fpixels("1i") * 6.5)).pack(side="left", fill="x", expand=True)
 
@@ -798,7 +853,7 @@ class App(tk.Tk):
         own = ttk.LabelFrame(f, text="Or use your own copies", padding=8, style="Tab.TLabelframe")
         own.grid(row=5, column=0, columnspan=4, sticky="ew")
         own.columnconfigure(1, weight=1)
-        self._entry(own, "yt-dlp.exe", "ytdlp_path", 0, browse=self._browse_ytdlp)
+        self._entry(own, "yt-dlp" + EXE, "ytdlp_path", 0, browse=self._browse_ytdlp)
         self._entry(own, "ffmpeg folder", "ffmpeg_path", 1, browse=self._browse_ffmpeg)
         ttk.Label(own, text="Leave blank to use the components above (or anything on PATH).",
                   style="Tab.Muted.TLabel").grid(row=2, column=1, sticky="w")
@@ -973,6 +1028,8 @@ class App(tk.Tk):
         if not raw:
             return []
         try:
+            if not WINDOWS:
+                return shlex.split(raw)
             # posix=False keeps Windows backslashes intact; strip the quotes it leaves behind
             return [t[1:-1] if len(t) > 1 and t[0] == t[-1] and t[0] in "\"'" else t
                     for t in shlex.split(raw, posix=False)]
@@ -1003,7 +1060,7 @@ class App(tk.Tk):
             self.btn_download.configure(state="normal" if urls else "disabled")
             self.btn_formats.configure(state="normal" if urls else "disabled")
         self._update_adv_note()
-        cmd = subprocess.list2cmdline(mask_secrets(self._build_cmd()))
+        cmd = cmd_text(mask_secrets(self._build_cmd()))
         self.cmd_preview.configure(state="normal")
         self.cmd_preview.delete("1.0", "end")
         self.cmd_preview.insert("1.0", cmd)
@@ -1050,7 +1107,7 @@ class App(tk.Tk):
 
     def _run(self, cmd, label):
         if not self.busy:
-            self._log("> " + subprocess.list2cmdline(mask_secrets(cmd)), "info")
+            self._log("> " + cmd_text(mask_secrets(cmd)), "info")
         self._start(label, self._worker, cmd)
 
     def _worker(self, cmd):
@@ -1061,7 +1118,7 @@ class App(tk.Tk):
             self.proc = subprocess.Popen(
                 cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                 text=True, encoding="utf-8", errors="replace", env=env,
-                creationflags=CREATE_NO_WINDOW)
+                creationflags=CREATE_NO_WINDOW, start_new_session=not WINDOWS)
         except OSError as e:
             self.q.put(("err", f"Could not start {cmd[0]}: {e}"))
             self.q.put(("done", -1))
@@ -1077,7 +1134,7 @@ class App(tk.Tk):
                 break
             try:
                 self._fetch_component(name, COMPONENTS[name])
-            except (OSError, ValueError, zipfile.BadZipFile) as e:
+            except (OSError, ValueError, zipfile.BadZipFile, tarfile.TarError) as e:
                 self.q.put(("err", f"{name}: download failed: {e}"))
                 rc = 1
         self.q.put(("refresh", None))
@@ -1104,18 +1161,35 @@ class App(tk.Tk):
                     for member in z.namelist():
                         base = os.path.basename(member)
                         if base in info["files"]:
-                            dest = os.path.join(TOOLS_DIR, base)
-                            with z.open(member) as src, open(dest + ".new", "wb") as dst:
-                                shutil.copyfileobj(src, dst)
-                            os.replace(dest + ".new", dest)
-                            self.q.put(("line", f"Installed {dest}"))
+                            with z.open(member) as src:
+                                self._install_file(src, base)
+            elif url.endswith(".tar.xz"):
+                with tarfile.open(tmp, "r:xz") as t:
+                    for member in t:
+                        base = os.path.basename(member.name)
+                        if member.isfile() and base in info["files"]:
+                            self._install_file(t.extractfile(member), base)
             else:
                 dest = os.path.join(TOOLS_DIR, info["files"][0])
                 os.replace(tmp, dest)
+                self._make_executable(dest)
                 self.q.put(("line", f"Installed {dest}"))
         finally:
             if os.path.exists(tmp):
                 os.remove(tmp)
+
+    def _install_file(self, src, base):
+        dest = os.path.join(TOOLS_DIR, base)
+        with open(dest + ".new", "wb") as dst:
+            shutil.copyfileobj(src, dst)
+        self._make_executable(dest + ".new")
+        os.replace(dest + ".new", dest)
+        self.q.put(("line", f"Installed {dest}"))
+
+    @staticmethod
+    def _make_executable(path):
+        if not WINDOWS:
+            os.chmod(path, 0o755)
 
     def _poll(self):
         try:
@@ -1181,7 +1255,7 @@ class App(tk.Tk):
         exe = self._resolve_ytdlp()
         if not exe:
             self._dialog("yt-dlp was not found.\n\nOn the Setup tab, tick yt-dlp and click "
-                         "\"Install selected\", or browse to your own yt-dlp.exe.")
+                         "\"Install selected\", or browse to your own yt-dlp" + EXE + ".")
             self.nb.select(self.tabs["Setup"])
         return exe
 
@@ -1216,14 +1290,20 @@ class App(tk.Tk):
     def _stop(self):
         self.cancelled = True
         if self.proc:
-            # /T also kills child processes such as ffmpeg
-            subprocess.run(["taskkill", "/PID", str(self.proc.pid), "/T", "/F"],
-                           capture_output=True, creationflags=CREATE_NO_WINDOW)
+            # Kill the whole process tree so child processes such as ffmpeg stop too
+            if WINDOWS:
+                subprocess.run(["taskkill", "/PID", str(self.proc.pid), "/T", "/F"],
+                               capture_output=True, creationflags=CREATE_NO_WINDOW)
+            else:
+                try:
+                    os.killpg(self.proc.pid, signal.SIGTERM)  # started in its own session
+                except OSError:
+                    pass
 
     def _open_folder(self):
         out = self._val("output_dir")
         if out and os.path.isdir(out):
-            os.startfile(out)
+            open_path(out)
         else:
             self._dialog("The output folder doesn't exist yet. It's created by the first download.")
 
@@ -1308,11 +1388,11 @@ class App(tk.Tk):
         self._browse_file("cookies_file", "Cookies file", [("Text files", "*.txt"), ("All files", "*.*")])
 
     def _browse_ytdlp(self):
-        self._browse_file("ytdlp_path", "yt-dlp executable", [("yt-dlp", "yt-dlp*.exe"), ("Programs", "*.exe")])
+        self._browse_file("ytdlp_path", "yt-dlp executable", [("yt-dlp", "yt-dlp*"), ("All files", "*.*")])
         self._refresh_components()
 
     def _browse_ffmpeg(self):
-        d = filedialog.askdirectory(title="Folder containing ffmpeg.exe")
+        d = filedialog.askdirectory(title="Folder containing ffmpeg" + EXE)
         if d:
             self.v["ffmpeg_path"].set(os.path.normpath(d))
             self._refresh_components()
@@ -1343,11 +1423,12 @@ class App(tk.Tk):
 
 
 def main():
-    try:  # crisp text on high-DPI screens
-        import ctypes
-        ctypes.windll.shcore.SetProcessDpiAwareness(1)
-    except Exception:
-        pass
+    if WINDOWS:
+        try:  # crisp text on high-DPI screens
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            pass
     App().mainloop()
 
 

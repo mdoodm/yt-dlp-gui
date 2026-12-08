@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=yt-dlp GUI
+Comment=Download videos and audio with yt-dlp
+Exec=yt-dlp-gui
+Icon=io.github.mdoodm.YtDlpGui
+Terminal=false
+Categories=AudioVideo;Network;
+Keywords=youtube;download;video;audio;yt-dlp;
+StartupWMClass=Tk

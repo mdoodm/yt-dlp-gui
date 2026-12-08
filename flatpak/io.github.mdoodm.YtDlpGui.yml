@@ -1,0 +1,71 @@
+app-id: io.github.mdoodm.YtDlpGui
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+command: yt-dlp-gui
+
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=x11            # Tk is X11-only (runs through XWayland on Wayland)
+  - --socket=pulseaudio
+  - --device=dri
+  # Downloads go to ~/Downloads by default; other folders can be chosen with the file dialog
+  - --filesystem=xdg-download
+  - --filesystem=xdg-videos
+  - --filesystem=xdg-music
+
+modules:
+  - name: tcl
+    buildsystem: simple
+    subdir: unix
+    build-commands:
+      - ./configure --prefix=/app --enable-threads --enable-64bit
+      - make -j$FLATPAK_BUILDER_N_JOBS
+      - make install
+      - chmod -R u+w /app/lib/tcl8.6 /app/lib/tcl8 || true
+    sources:
+      - type: archive
+        url: https://downloads.sourceforge.net/tcl/tcl8.6.16-src.tar.gz
+        sha256: 91cb8fa61771c63c262efb553059b7c7ad6757afa5857af6265e4b0bdc2a14a5
+    cleanup: [/man, /include, '*.a', /lib/pkgconfig, /bin/tclsh*]
+
+  - name: tk
+    buildsystem: simple
+    subdir: unix
+    build-commands:
+      - ./configure --prefix=/app --enable-threads --enable-64bit --enable-xft --with-tcl=/app/lib
+      - make -j$FLATPAK_BUILDER_N_JOBS
+      - make install
+    sources:
+      - type: archive
+        url: https://downloads.sourceforge.net/tcl/tk8.6.16-src.tar.gz
+        sha256: be9f94d3575d4b3099d84bc3c10de8994df2d7aa405208173c709cc404a7e5fe
+    cleanup: [/man, /include, '*.a', /lib/pkgconfig, /bin/wish*]
+
+  - name: python3
+    buildsystem: simple
+    build-commands:
+      - >-
+        ./configure --prefix=/app --enable-shared --without-ensurepip
+        --with-tcltk-includes="-I/app/include" --with-tcltk-libs="-L/app/lib -ltcl8.6 -ltk8.6"
+      - make -j$FLATPAK_BUILDER_N_JOBS
+      - make install
+    sources:
+      - type: archive
+        url: https://www.python.org/ftp/python/3.12.8/Python-3.12.8.tar.xz
+        sha256: c909157bb25ec114e5869124cc2a9c4a4d4c1e957ca4ff553f1edc692101154e
+    cleanup: [/include, /lib/pkgconfig, '/lib/python3.12/test', '/lib/python3.12/*/tests', /share/man]
+
+  - name: yt-dlp-gui
+    buildsystem: simple
+    build-commands:
+      - install -Dm644 yt_dlp_gui.pyw /app/share/yt-dlp-gui/yt_dlp_gui.pyw
+      - install -Dm644 icon.png /app/share/yt-dlp-gui/icon.png
+      - install -Dm755 flatpak/yt-dlp-gui.sh /app/bin/yt-dlp-gui
+      - install -Dm644 icon.png /app/share/icons/hicolor/256x256/apps/io.github.mdoodm.YtDlpGui.png
+      - install -Dm644 flatpak/io.github.mdoodm.YtDlpGui.desktop /app/share/applications/io.github.mdoodm.YtDlpGui.desktop
+      - install -Dm644 flatpak/io.github.mdoodm.YtDlpGui.metainfo.xml /app/share/metainfo/io.github.mdoodm.YtDlpGui.metainfo.xml
+    sources:
+      - type: dir
+        path: ..

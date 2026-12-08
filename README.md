@@ -1,6 +1,6 @@
 # yt-dlp GUI
 
-A dark-themed Windows desktop app for [yt-dlp](https://github.com/yt-dlp/yt-dlp): paste links, pick options, and download, with no command line needed. It ships as a single standalone `.exe` with yt-dlp bundled inside.
+A dark-themed desktop app for Windows and Linux for [yt-dlp](https://github.com/yt-dlp/yt-dlp): paste links, pick options, and download, with no command line needed. On Windows it ships as a standalone `.exe` with yt-dlp bundled inside; on Linux it's available as a Flatpak.
 
 ![Simple mode](docs/simple-mode.png)
 
@@ -15,7 +15,7 @@ A dark-themed Windows desktop app for [yt-dlp](https://github.com/yt-dlp/yt-dlp)
 - **Authentication:** cookies from your browser or a cookies file, username / password / 2FA, video passwords, `.netrc`. Passwords are never saved to disk and show as `********` in the preview and the log.
 - **One-click setup:** the Setup tab finds yt-dlp, ffmpeg and Deno, and installs or updates any of them from their official GitHub releases. No admin rights or installers needed.
 - **Live log** with colour-coded output and a single updating progress line. It can be expanded to fill the window.
-- **Remembers your settings** between sessions (`%APPDATA%\yt-dlp-gui\settings.json`).
+- **Remembers your settings** between sessions (`%APPDATA%\yt-dlp-gui\settings.json` on Windows, `~/.config/yt-dlp-gui/settings.json` on Linux).
 
 | Advanced mode | Setup tab |
 |---|---|
@@ -23,7 +23,7 @@ A dark-themed Windows desktop app for [yt-dlp](https://github.com/yt-dlp/yt-dlp)
 
 ## Requirements
 
-- Windows 10 or 11 (64-bit).
+- Windows 10 or 11 (64-bit), or Linux (x86_64 or aarch64).
 - To run from source: Python 3.10+ with Tkinter (included in the python.org installer). The app uses only the standard library, so there's no `requirements.txt`. `requirements-build.txt` lists what's needed to build the exe.
 
 ## Getting started
@@ -48,7 +48,20 @@ pythonw yt_dlp_gui.pyw
 
 Double-clicking `yt_dlp_gui.pyw` also works. Use the **Setup** tab to install yt-dlp, ffmpeg and Deno.
 
-## Building
+### Linux (Flatpak)
+
+Build and install it locally with [flatpak-builder](https://docs.flatpak.org/en/latest/flatpak-builder.html):
+
+```sh
+flatpak-builder --user --install --force-clean build-dir flatpak/io.github.mdoodm.YtDlpGui.yml
+flatpak run io.github.mdoodm.YtDlpGui
+```
+
+Then open the **Setup** tab and install yt-dlp, ffmpeg and Deno. They are stored in `~/.var/app/io.github.mdoodm.YtDlpGui/data/yt-dlp-gui/bin`. The Flatpak can write to `~/Downloads`, `~/Videos` and `~/Music`; use the folder picker (or `flatpak override --user --filesystem=<path> io.github.mdoodm.YtDlpGui`) for other places. "Cookies from browser" can't read browsers outside the sandbox; use a cookies file instead.
+
+To run from source on Linux, install Python 3.10+ with Tk (e.g. `python3-tkinter` on Fedora, `python3-tk` on Debian/Ubuntu) and run `python3 yt_dlp_gui.pyw`.
+
+## Building (Windows exe)
 
 Double-click **`build.bat`**, or run `build.bat /nopause` from a terminal. It will:
 
@@ -65,10 +78,10 @@ Your system Python packages are not touched.
 
 | What | Where |
 |---|---|
-| yt-dlp, ffmpeg, Deno | A `bin` folder next to the app (or `%LOCALAPPDATA%\yt-dlp-gui\bin` if that folder isn't writable) |
-| Settings | `%APPDATA%\yt-dlp-gui\settings.json` (passwords excluded) |
+| yt-dlp, ffmpeg, Deno | A `bin` folder next to the app (or `%LOCALAPPDATA%\yt-dlp-gui\bin` / `~/.local/share/yt-dlp-gui/bin` if that folder isn't writable) |
+| Settings | `%APPDATA%\yt-dlp-gui\settings.json` or `~/.config/yt-dlp-gui/settings.json` (passwords excluded) |
 
-The app puts its `bin` folder first on the `PATH` it passes to yt-dlp, so the installed ffmpeg and Deno are used automatically. You can also point it at your own `yt-dlp.exe` and ffmpeg folder on the Setup tab.
+The app puts its `bin` folder first on the `PATH` it passes to yt-dlp, so the installed ffmpeg and Deno are used automatically. You can also point it at your own `yt-dlp` / `yt-dlp.exe` and ffmpeg folder on the Setup tab.
 
 ## Why Deno?
 
@@ -80,7 +93,9 @@ YouTube now requires a JavaScript runtime to unlock most formats, and yt-dlp use
 yt_dlp_gui.pyw          the whole app (Tkinter, standard library only)
 build.bat               builds dist\yt-dlp-GUI\ and its zip (or one exe with /onefile)
 requirements-build.txt  build-only dependency (PyInstaller, pinned)
-icon.ico                app icon
+icon.ico                app icon (Windows)
+icon.png                app icon (Linux)
+flatpak/                Flatpak manifest, launcher, desktop entry and metainfo
 docs/                   screenshots for this README
 ```
 
