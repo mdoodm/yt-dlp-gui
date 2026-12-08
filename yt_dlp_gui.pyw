@@ -320,10 +320,10 @@ if WINDOWS:
     FONT_TITLE = ("Segoe UI Semibold", 17)
     MONO = ("Cascadia Mono", 9) if sys.getwindowsversion().build >= 22000 else ("Consolas", 10)
 else:  # Tk falls back to a default font when a family is missing
-    FONT = ("Cantarell", 10)
-    FONT_BOLD = ("Cantarell", 10, "bold")
-    FONT_TITLE = ("Cantarell", 17, "bold")
-    MONO = ("DejaVu Sans Mono", 9)
+    FONT = ("sans-serif", 10)  # resolved by fontconfig, so it follows the desktop's fonts
+    FONT_BOLD = ("sans-serif", 10, "bold")
+    FONT_TITLE = ("sans-serif", 18, "bold")
+    MONO = ("monospace", 9)
 
 # 20px checkbox / radio indicators and 40x22 switch (antialiased PNGs, base64)
 ICONS = {
@@ -357,8 +357,8 @@ def apply_dark_theme(win):
     s.configure("TLabel", background=BG, foreground=FG)
     s.configure("Muted.TLabel", foreground=MUTED)
     s.configure("Title.TLabel", font=FONT_TITLE)
-    s.configure("TLabelframe", background=BG, bordercolor=BORDER, lightcolor=BG, darkcolor=BG,
-                relief="solid", borderwidth=1)
+    s.configure("TLabelframe", background=BG, bordercolor=BG, lightcolor=BG, darkcolor=BG,
+                relief="flat", borderwidth=0)
     s.configure("TLabelframe.Label", background=BG, foreground=MUTED, font=FONT_BOLD)
 
     # Buttons: the clam focus ring (focuscolor) marks keyboard focus; the edge marks the button itself
@@ -370,7 +370,7 @@ def apply_dark_theme(win):
           lightcolor=[("disabled", BG), ("active", HOVER)],
           darkcolor=[("disabled", BG), ("active", HOVER)])
     s.configure("Accent.TButton", background=PRIMARY, foreground="#ffffff", font=FONT_BOLD,
-                padding=(22, 7), bordercolor=PRIMARY, lightcolor=PRIMARY, darkcolor=PRIMARY,
+                padding=(30, 9), bordercolor=PRIMARY, lightcolor=PRIMARY, darkcolor=PRIMARY,
                 focuscolor="#ffffff")
     primary = [("disabled", SURFACE), ("pressed", PRIMARY_PRESSED), ("active", PRIMARY_HOVER)]
     s.map("Accent.TButton", background=primary, lightcolor=primary, darkcolor=primary,
@@ -439,7 +439,8 @@ def apply_dark_theme(win):
         # widgets inside a tab sit on the slightly lighter tab surface
         s.configure("Tab." + w, background=SURFACE)
     s.configure("Tab.TLabelframe.Label", background=SURFACE, foreground=MUTED, font=FONT_BOLD)
-    s.configure("Tab.TLabelframe", bordercolor=BORDER, lightcolor=SURFACE, darkcolor=SURFACE)
+    s.configure("Tab.TLabelframe", bordercolor=SURFACE, lightcolor=SURFACE, darkcolor=SURFACE,
+                relief="flat", borderwidth=0)
     s.configure("Tab.Muted.TLabel", foreground=MUTED)
     for w in ("Tab.TCheckbutton", "Tab.TRadiobutton"):
         s.map(w, background=[("active", SURFACE)])
@@ -611,6 +612,13 @@ class App(tk.Tk):
         self.adv_note = ttk.Label(header, style="Muted.TLabel")
         self.upd_btn = ttk.Button(header, style="Accent.Link.TButton", command=self._open_releases)
 
+        self.banner = tk.Frame(self, background=SURFACE, highlightthickness=1, highlightbackground=ACCENT)
+        self.banner_text = tk.Label(self.banner, background=SURFACE, foreground=FG, font=FONT, anchor="w",
+                                    justify="left")
+        self.banner_text.pack(side="left", padx=(14, 10), pady=10)
+        ttk.Button(self.banner, text="Install now", style="Accent.TButton",
+                   command=self._install_missing).pack(side="right", padx=(0, 12), pady=8)
+
         root = self.root_frame = ttk.Frame(self, padding=(16, 10, 16, 14))
         root.pack(fill="both", expand=True)
         root.columnconfigure(0, weight=1)
@@ -636,7 +644,7 @@ class App(tk.Tk):
         self.tab_height = int(285 * self.scale)
         self._scrollers = []
         nb = self.nb = ttk.Notebook(root)
-        nb.grid(row=1, column=0, sticky="nsew", pady=(8, 0))
+        nb.grid(row=2, column=0, sticky="nsew", pady=(10, 0))
         self._tab_general(nb)
         self._tab_format(nb)
         self._tab_subtitles(nb)
@@ -652,7 +660,7 @@ class App(tk.Tk):
 
         # Command preview
         cmdf = self.cmd_frame = ttk.LabelFrame(root, text="Command preview", padding=8)
-        cmdf.grid(row=2, column=0, sticky="ew", pady=(10, 0))
+        cmdf.grid(row=3, column=0, sticky="ew", pady=(10, 0))
         cmdf.columnconfigure(0, weight=1)
         self.cmd_preview = tk.Text(cmdf, height=3, wrap="word")
         style_text(self.cmd_preview, font=MONO, foreground=LOG_INFO)
@@ -662,7 +670,7 @@ class App(tk.Tk):
 
         # Action buttons
         bar = ttk.Frame(root)
-        bar.grid(row=3, column=0, sticky="ew", pady=(12, 0))
+        bar.grid(row=1, column=0, sticky="ew", pady=(10, 0))
         self.btn_download = ttk.Button(bar, text="Download", style="Accent.TButton", command=self._download)
         self.btn_download.pack(side="left")
         self.btn_stop = ttk.Button(bar, text="Stop", command=self._stop, state="disabled")
@@ -1030,6 +1038,8 @@ class App(tk.Tk):
             ok = bool(found[name])
             label.configure(text="Installed" if ok else "Missing", foreground=LOG_OK if ok else LOG_ERR)
             self.comp_vars[name].set(not ok)  # pre-tick whatever is missing
+        if hasattr(self, "banner_text"):
+            self._update_banner(found)
         return found
 
     # ------------------------------------------------------------ helpers
@@ -1222,12 +1232,24 @@ class App(tk.Tk):
         found = self._refresh_components()
         if found["yt-dlp"]:
             self._log(f"Using yt-dlp: {' '.join(found['yt-dlp'])}", "info")
+        self._update_banner(found)
+
+    def _update_banner(self, found):
         missing = [n for n, ok in found.items() if not ok]
-        if missing:
-            self._log(f"Missing: {', '.join(missing)}. Open the Setup tab and click "
-                      "\"Install selected\". (ffmpeg is needed for merging and conversion, "
-                      "Deno for YouTube.)", "err")
-            self.nb.select(self.tabs["Setup"])
+        if not missing:
+            self.banner.pack_forget()
+            return
+        needs = {"yt-dlp": "downloading", "ffmpeg": "merging and audio conversion", "Deno": "YouTube"}
+        names = " and ".join(missing) if len(missing) < 3 else ", ".join(missing[:-1]) + " and " + missing[-1]
+        self.banner_text.configure(
+            text=f"{names} {'is' if len(missing) == 1 else 'are'} missing. "
+                 f"Without {'it' if len(missing) == 1 else 'them'}, {' and '.join(needs[n] for n in missing)} "
+                 f"won't work.")
+        self.banner.pack(fill="x", padx=16, pady=(10, 0), before=self.root_frame)
+
+    def _install_missing(self):
+        self._refresh_components()  # ticks exactly what is missing
+        self._download_components()
 
     # ------------------------------------------------------------ actions
     def _start(self, label, target, *args):
