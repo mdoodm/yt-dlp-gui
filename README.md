@@ -7,18 +7,19 @@ A dark-themed desktop app for Windows and Linux for [yt-dlp](https://github.com/
 ## Features
 
 - **Simple and advanced modes.** Simple mode shows only the essentials (General and Format). Switch on **Advanced mode** to show every option, a live command preview and **List formats**. If options you can't see are changed from their defaults, the header says so.
-- **Download queue.** Every pasted link becomes a row with its title, live status and its own progress bar. Links download one after another, you can keep adding more while it runs, a failed link doesn't block the rest, and each row (or **Stop all**) can be stopped or removed. Failed or stopped rows have **Retry** (and there's **Retry all**). The queue is remembered between sessions: links that were waiting or interrupted come back as stopped rows, and nothing starts until you press Retry.
+- **Download queue.** Every pasted link becomes a row with its title, live status and its own progress bar. Up to several links download at once (Settings → Downloads at once), rows show the video's title and thumbnail while they wait, you can keep adding more while it runs, a failed link doesn't block the rest, and each row (or **Stop all**) can be stopped or removed. Failed or stopped rows have **Retry** (and there's **Retry all**). The queue is remembered between sessions: links that were waiting or interrupted come back as stopped rows, and nothing starts until you press Retry.
+- **Quality of life.** Drag links or text files onto the window (where tkdnd is available), get offered links copied to the clipboard, and receive a desktop notification when a batch finishes. Each can be switched off in Settings.
 - **Format choice:** video + audio with a resolution cap and container, audio only (mp3, m4a, opus, flac, wav…), or your own `-f` format string.
 - **Subtitles:** download, auto-generated, embed, convert to srt/vtt/ass/lrc.
 - **Post-processing:** embed metadata, thumbnail and chapters; save the thumbnail, description or info JSON; SponsorBlock (mark or remove segments).
 - **Playlists and clips:** single video or the whole playlist, item ranges, a download archive that skips videos you already have, time-range clips, split by chapter.
 - **Network:** rate limit, retries, concurrent fragments, sleep, proxy.
 - **Authentication:** cookies from your browser or a cookies file, username / password / 2FA, video passwords, `.netrc`. Passwords are never saved to disk and show as `********` in the preview and the log.
-- **One-click setup:** a banner offers to install whatever is missing, and Settings (Ctrl+,) installs or updates yt-dlp, ffmpeg and Deno from their official GitHub releases, optionally automatically. No admin rights or installers needed.
+- **One-click setup:** a banner offers to install whatever is missing, and Settings (Ctrl+,) installs or updates yt-dlp, ffmpeg and Deno from their official GitHub releases, optionally automatically. With automatic updates on, yt-dlp GUI itself is updated too: a source `.pyw` is replaced in place (the old file is kept as `.bak`), and the Windows build downloads the release, checks it against `SHA256SUMS.txt` and installs it when you click **Restart to finish update**. The Flatpak updates through `flatpak update`. No admin rights or installers needed.
 - **Live log** with colour-coded output and a single updating progress line. It can be expanded to fill the window.
 - **Remembers your settings** between sessions (`%APPDATA%\yt-dlp-gui\settings.json` on Windows, `~/.config/yt-dlp-gui/settings.json` on Linux).
 
-| Advanced mode | Settings (older screenshot) |
+| Advanced mode | Settings |
 |---|---|
 | ![Advanced mode](docs/advanced-mode.png) | ![Setup tab](docs/setup-tab.png) |
 
@@ -58,7 +59,7 @@ flatpak-builder --user --install --force-clean build-dir flatpak/io.github.mdood
 flatpak run io.github.mdoodm.YtDlpGui
 ```
 
-Then click **Install now** to get yt-dlp, ffmpeg and Deno. They are stored in `~/.var/app/io.github.mdoodm.YtDlpGui/data/yt-dlp-gui/bin`. The Flatpak can write to `~/Downloads`, `~/Videos` and `~/Music`; use the folder picker (or `flatpak override --user --filesystem=<path> io.github.mdoodm.YtDlpGui`) for other places. "Cookies from browser" can't read browsers outside the sandbox; use a cookies file instead.
+Then click **Install now** to get yt-dlp, ffmpeg and Deno. They are stored in `~/.var/app/io.github.mdoodm.YtDlpGui/data/yt-dlp-gui/bin`. The Flatpak can write to `~/Downloads`, `~/Videos` and `~/Music`; the app checks that the output folder is writable and explains how to grant access if it isn't, either with `flatpak override --user --filesystem=<path> io.github.mdoodm.YtDlpGui` or Flatseal. Notifications go through the desktop portal, and drag and drop works on x86_64 builds. "Cookies from browser" can't read browsers outside the sandbox; use a cookies file instead.
 
 To run from source on Linux, install Python 3.10+ with Tk (e.g. `python3-tkinter` on Fedora, `python3-tk` on Debian/Ubuntu) and run `python3 yt_dlp_gui.pyw`.
 

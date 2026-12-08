@@ -44,6 +44,20 @@ modules:
         sha256: be9f94d3575d4b3099d84bc3c10de8994df2d7aa405208173c709cc404a7e5fe
     cleanup: [/man, /include, '*.a', /lib/pkgconfig, /bin/wish*]
 
+  # Drag-and-drop support (Tcl package tkdnd). Prebuilt binaries exist for x86_64 only;
+  # on other arches the app simply runs without drag and drop.
+  - name: tkdnd
+    only-arches: [x86_64]
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/lib/tkdnd2.9.5 && cp -r * /app/lib/tkdnd2.9.5/
+      - chmod -R u+rwX,go+rX /app/lib/tkdnd2.9.5
+      - chmod u+w,a+x /app/lib/tkdnd2.9.5/libtkdnd*.so
+    sources:
+      - type: archive
+        url: https://github.com/petasis/tkdnd/releases/download/tkdnd-release-test-v2.9.5/tkdnd-2.9.5-linux-tcl8.6-x86_64.tgz
+        sha256: bf69d9ad2bc06b725e38bc68ddb2d95d5ce4c12629caf4b33510182fddf98709
+
   - name: python3
     buildsystem: simple
     build-commands:

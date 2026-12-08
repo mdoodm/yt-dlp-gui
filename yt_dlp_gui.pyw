@@ -180,6 +180,17 @@ def version_tuple(tag):
     return tuple(int(n) for n in re.findall(r"\d+", tag)[:4])
 
 
+def app_update_mode():
+    """How this copy of the app can replace itself: "zip" (Windows folder build), "script" (a .pyw
+    run from source), or None (Flatpak and other managed installs update through their own tool)."""
+    if FLATPAK:
+        return None
+    if FROZEN:
+        return "zip" if WINDOWS and os.access(APP_DIR, os.W_OK) else None
+    path = os.path.abspath(sys.argv[0])
+    return "script" if path.endswith((".pyw", ".py")) and os.access(path, os.W_OK) else None
+
+
 def age_days(iso_stamp):
     then = datetime.fromisoformat(iso_stamp.replace("Z", "+00:00"))
     return (datetime.now(timezone.utc) - then).days
@@ -665,7 +676,7 @@ class App(tk.Tk):
         self.adv_show = ttk.Button(header, text="Show", style="Accent.Link.TButton",
                                    command=lambda: (self.v["advanced_mode"].set(True), self._apply_mode()))
         self.adv_note = ttk.Label(header, style="Muted.TLabel")
-        self.upd_btn = ttk.Button(header, style="Accent.Link.TButton", command=self._open_releases)
+        self.upd_btn = ttk.Button(header, style="Accent.Link.TButton", command=self._upd_clicked)
 
         self.notices = ttk.Frame(self)  # holds the banner and the first-start question; empty = zero height
         self.notices.pack(fill="x", padx=16)
@@ -685,6 +696,19 @@ class App(tk.Tk):
         tk.Label(self.ask_strip, background=SURFACE, foreground=FG, font=FONT, anchor="w", justify="left",
                  text="Keep yt-dlp, ffmpeg and Deno up to date automatically?").pack(
                      side="left", padx=(14, 10), pady=10)
+
+        self.clip_strip = tk.Frame(self.notices, background=SURFACE, highlightthickness=1,
+                                   highlightbackground=BORDER)
+        ttk.Button(self.clip_strip, text="Dismiss", width=9, command=self._hide_clip).pack(
+            side="right", padx=(0, 12), pady=8)
+        ttk.Button(self.clip_strip, text="Add link", width=9, command=self._add_clip).pack(
+            side="right", padx=(0, 6), pady=8)
+        self.clip_label = tk.Label(self.clip_strip, background=SURFACE, foreground=FG, font=FONT, anchor="w",
+                                   justify="left")
+        self.clip_label.pack(side="left", padx=(14, 10), pady=10)
+        self._clip_seen = ""
+        self._clip_links = []
+        self.bind("<FocusIn>", lambda e: e.widget is self and self.after(200, self._check_clipboard))
 
         root = self.root_frame = ttk.Frame(self, padding=(16, 10, 16, 14))
         root.pack(fill="both", expand=True)
@@ -723,6 +747,7 @@ class App(tk.Tk):
         self.bind_all("<Button-4>", self._on_wheel)  # X11 / Wayland
         self.bind_all("<Button-5>", self._on_wheel)
         self._build_settings()
+        self._setup_dnd()
         self.bind_all("<Control-Return>", lambda e: self._download())
         self.bind_all("<Control-l>", lambda e: self.urls.focus_set())
         self.bind_all("<Control-comma>", lambda e: self._open_settings())
@@ -1019,8 +1044,13 @@ class App(tk.Tk):
 
     def _tab_auth(self, nb):
         f = self._tab(nb, "Authentication")
-        self._combo(f, "Cookies from browser", "cookies_browser", BROWSERS, 0, width=14,
-                    hint="Easiest for age-restricted or members-only videos. Close the browser if it fails.")
+        browser = self._combo(
+            f, "Cookies from browser", "cookies_browser", BROWSERS, 0, width=14,
+            hint=("Not available in the Flatpak: the sandbox can't read your browser. Use a cookies file instead."
+                  if FLATPAK else
+                  "Easiest for age-restricted or members-only videos. Close the browser if it fails."))
+        if FLATPAK:
+            browser.configure(state="disabled")
         self._entry(f, "Cookies file (--cookies)", "cookies_file", 1, browse=self._browse_cookies)
         self._hint(f, "A Netscape-format cookies.txt exported from your browser.", 2)
         self._entry(f, "Username (-u)", "username", 3, width=30)
@@ -1046,11 +1076,11 @@ class App(tk.Tk):
         win.transient(self)
         win.protocol("WM_DELETE_WINDOW", win.withdraw)
         win.bind("<Escape>", lambda e: win.withdraw())
-        win.geometry(f"{int(760 * self.scale)}x{int(470 * self.scale)}")
+        win.geometry(f"{int(760 * self.scale)}x{int(640 * self.scale)}")
         win.minsize(int(640 * self.scale), int(380 * self.scale))
         nb = ttk.Notebook(win)
         nb.pack(fill="both", expand=True, padx=12, pady=12)
-        old, self.tab_height = self.tab_height, int(380 * self.scale)
+        old, self.tab_height = self.tab_height, int(520 * self.scale)
         self._tab_setup(nb)
         self.tab_height = old
         self.tabs.pop("Tools and updates", None)  # not part of the main window's tab strip
@@ -1102,7 +1132,19 @@ class App(tk.Tk):
         ttk.Button(upd, text="Check now", command=lambda: self._check_updates(True)).pack(side="left", padx=(16, 0))
         ttk.Label(upd, text=f"yt-dlp GUI {APP_VERSION}", style="Tab.Muted.TLabel").pack(side="left", padx=(12, 0))
 
-        own.grid(row=6, column=0, columnspan=4, sticky="ew")
+        dl = ttk.LabelFrame(f, text="Downloads", padding=8, style="Tab.TLabelframe")
+        dl.grid(row=6, column=0, columnspan=4, sticky="ew", pady=(0, 10))
+        ttk.Label(dl, text="Downloads at once", style="Tab.TLabel").grid(row=0, column=0, sticky="w", pady=2)
+        ttk.Combobox(dl, textvariable=self.v["parallel"], values=["1", "2", "3"], width=4,
+                     state="readonly").grid(row=0, column=1, sticky="w", padx=(12, 0), pady=2)
+        for r, (text, key) in enumerate((
+                ("Show titles and thumbnails while links wait", "thumbnails"),
+                ("Notify me when downloads finish", "notify"),
+                ("Offer links from the clipboard", "watch_clipboard")), start=1):
+            ttk.Checkbutton(dl, text=text, variable=self.v[key], style="Tab.TCheckbutton").grid(
+                row=r, column=0, columnspan=3, sticky="w", pady=2)
+
+        own.grid(row=7, column=0, columnspan=4, sticky="ew")
         own.columnconfigure(1, weight=1)
         self._entry(own, "yt-dlp" + EXE, "ytdlp_path", 0, browse=self._browse_ytdlp)
         self._entry(own, "ffmpeg folder", "ffmpeg_path", 1, browse=self._browse_ffmpeg)
@@ -1181,7 +1223,7 @@ class App(tk.Tk):
             a += ["--ffmpeg-location", self._val("ffmpeg_path")]
         if self._val("proxy"):
             a += ["--proxy", self._val("proxy")]
-        if self._val("cookies_browser") not in ("", "None"):
+        if self._val("cookies_browser") not in ("", "None") and not FLATPAK:
             a += ["--cookies-from-browser", self._val("cookies_browser")]
         if self._val("cookies_file"):
             a += ["--cookies", self._val("cookies_file")]
@@ -1344,6 +1386,7 @@ class App(tk.Tk):
         self.btn_download.configure(style="TButton" if "yt-dlp" in missing else "Accent.TButton")
         if not missing:
             self.banner.pack_forget()
+            self._trim_notices()
             return
         needs = {"yt-dlp": "downloading", "ffmpeg": "merging and audio conversion", "Deno": "YouTube"}
         names = " and ".join(missing) if len(missing) < 3 else ", ".join(missing[:-1]) + " and " + missing[-1]
@@ -1484,6 +1527,12 @@ class App(tk.Tk):
             if version_tuple(tag) > version_tuple(APP_VERSION):
                 self.q.put(("appupdate", tag))
                 self.q.put(("line", f"yt-dlp GUI {tag} is available (you have {APP_VERSION})."))
+                if not manual and app_update_mode() and self.v["auto_update"].get():
+                    try:  # automatic updates install the app too (a script is replaced; Windows stages it)
+                        self._install_app_update(tag)
+                        self.q.put(("appupdated", tag))
+                    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as e:
+                        self.q.put(("err", f"Could not update yt-dlp GUI: {e}"))
             elif manual:
                 self.q.put(("line", f"yt-dlp GUI {APP_VERSION} is the latest version."))
         except (OSError, ValueError, KeyError) as e:
@@ -1518,6 +1567,7 @@ class App(tk.Tk):
 
     def _answer_auto_update(self, on):
         self.ask_strip.pack_forget()
+        self._trim_notices()
         self.v["auto_update_asked"].set(True)
         self.v["auto_update"].set(on)
         self._save_settings()
@@ -1525,11 +1575,120 @@ class App(tk.Tk):
             self.after(300, self._maybe_auto_update)
 
     def _show_app_update(self, tag):
-        self.upd_btn.configure(text=f"yt-dlp GUI {tag} is available")
+        self.new_tag = tag
+        can = app_update_mode()
+        self.upd_btn.configure(text=f"Update to {tag}" if can else f"yt-dlp GUI {tag} is available")
         self.upd_btn.pack(side="right", padx=(0, 16), pady=(4, 0))
 
     def _open_releases(self):
         webbrowser.open(f"https://github.com/{APP_REPO}/releases/latest")
+
+    def _upd_clicked(self):
+        """Update in place where we can; otherwise send the user to the release page."""
+        tag = getattr(self, "new_tag", None)
+        if getattr(self, "staged_update", None):
+            self._restart_into_update()
+        elif tag and app_update_mode():
+            self._start(f"Updating to {tag}", self._app_update_worker, tag)
+        else:
+            self._open_releases()
+
+    def _app_update_worker(self, tag):
+        try:
+            self._install_app_update(tag)
+            self.q.put(("appupdated", tag))
+            self.q.put(("done", 0))
+        except (OSError, ValueError, KeyError, zipfile.BadZipFile) as e:
+            self.q.put(("err", f"Could not update yt-dlp GUI: {e}"))
+            self.q.put(("done", 1))
+
+    def _get_bytes(self, url, limit=300 << 20):
+        req = urllib.request.Request(url, headers={"User-Agent": "yt-dlp-gui"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            data = r.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError("download is larger than expected")
+        return data
+
+    def _install_app_update(self, tag):
+        """Fetch release `tag` and put it in place (a script) or stage it for the next restart (Windows)."""
+        mode = app_update_mode()
+        rel = github_json(f"repos/{APP_REPO}/releases/tags/{tag}")
+        self.q.put(("line", f"Downloading yt-dlp GUI {tag}"))
+        if mode == "script":
+            src = self._get_bytes(f"https://raw.githubusercontent.com/{APP_REPO}/{tag}/yt_dlp_gui.pyw", 5 << 20)
+            text = src.decode("utf-8")
+            compile(text, "yt_dlp_gui.pyw", "exec")  # refuse anything that is not valid Python
+            if f'APP_VERSION = "{tag.lstrip("v")}"' not in text:
+                raise ValueError("the downloaded file is not that version")
+            path = os.path.abspath(sys.argv[0])
+            shutil.copy2(path, path + ".bak")  # one step back if the new version misbehaves
+            with open(path + ".new", "wb") as fh:
+                fh.write(src)
+            os.replace(path + ".new", path)
+            self.q.put(("line", f"Replaced {path} (previous version kept as .bak)."))
+            return
+        assets = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
+        zname = next((n for n in assets if n.lower().endswith(".zip") and "win" in n.lower()), None)
+        if not zname or "SHA256SUMS.txt" not in assets:
+            raise ValueError("this release has no Windows build with checksums")
+        sums = self._get_bytes(assets["SHA256SUMS.txt"], 1 << 20).decode("utf-8", "replace")
+        want = next((ln.split()[0].lower() for ln in sums.splitlines()
+                     if ln.split() and ln.split()[-1].lstrip("*") == zname), None)
+        if not want:
+            raise ValueError("no checksum is listed for the download")
+        blob = self._get_bytes(assets[zname])
+        import hashlib
+        if hashlib.sha256(blob).hexdigest() != want:
+            raise ValueError("the download does not match its checksum")
+        stage = os.path.join(DATA_DIR, "yt-dlp-gui", "update")
+        shutil.rmtree(stage, ignore_errors=True)
+        os.makedirs(stage)
+        zpath = os.path.join(stage, zname)
+        with open(zpath, "wb") as fh:
+            fh.write(blob)
+        out = os.path.join(stage, "new")
+        with zipfile.ZipFile(zpath) as z:
+            for m in z.namelist():  # never write outside the staging folder
+                if os.path.isabs(m) or ".." in Path(m).parts:
+                    raise ValueError("the download contains unsafe paths")
+            z.extractall(out)
+        os.remove(zpath)
+        entries = os.listdir(out)
+        root = os.path.join(out, entries[0]) if len(entries) == 1 and os.path.isdir(os.path.join(out, entries[0])) else out
+        if not os.path.isfile(os.path.join(root, os.path.basename(sys.executable))):
+            raise ValueError("the download does not contain the app")
+        self.staged_update = root
+        self.q.put(("line", f"Update {tag} is ready; it installs when the app restarts."))
+
+    def _restart_into_update(self):
+        """Windows: a small script waits for this process to exit, copies the new files over, and reopens the app."""
+        root = self.staged_update
+        exe = sys.executable
+        bat = os.path.join(os.path.dirname(root.rstrip("\\/")), "apply-update.bat")
+        with open(bat, "w") as fh:
+            fh.write("@echo off\r\n"
+                     f":wait\r\ntasklist /fi \"PID eq {os.getpid()}\" 2>nul | find \"{os.getpid()}\" >nul\r\n"
+                     "if not errorlevel 1 (timeout /t 1 /nobreak >nul & goto wait)\r\n"
+                     f"robocopy \"{root}\" \"{APP_DIR}\" /E /NFL /NDL /NJH /NJS /R:5 /W:1 >nul\r\n"
+                     f"start \"\" \"{exe}\"\r\n"
+                     f"rmdir /s /q \"{os.path.dirname(root.rstrip(chr(92) + '/'))}\"\r\n")
+        self._on_close()
+        try:
+            gone = not self.winfo_exists()
+        except tk.TclError:
+            gone = True
+        if gone:
+            subprocess.Popen(["cmd", "/c", bat], creationflags=0x08000000 | 0x00000008, close_fds=True)
+
+    def _app_updated(self, tag):
+        if app_update_mode() == "zip":
+            self.upd_btn.configure(text="Restart to finish update")
+        else:  # the new script is already on disk; it runs the next time the app opens
+            self.new_tag = None
+            self.upd_btn.pack_forget()
+            self.status.set(f"Updated to {tag}. Reopen the app to use it.")
+            self._log(f"yt-dlp GUI {tag} is installed. Reopen the app to use it.", "info")
 
     def _install_file(self, src, base):
         dest = os.path.join(TOOLS_DIR, base)
@@ -1558,6 +1717,8 @@ class App(tk.Tk):
                     self._refresh_components()
                 elif kind == "appupdate":
                     self._show_app_update(payload)
+                elif kind == "appupdated":
+                    self._app_updated(payload)
                 elif kind == "iline":
                     self._handle_iline(*payload)
                 elif kind == "idone":
@@ -2071,6 +2232,72 @@ class App(tk.Tk):
         else:
             desktop_notify(APP_NAME, text)
 
+    # ------------------------------------------------------------ clipboard + drag and drop
+    def _check_clipboard(self):
+        """When the window gains focus, offer any link that is on the clipboard (never reads it otherwise)."""
+        if not self.v["watch_clipboard"].get():
+            return
+        try:
+            text = self.clipboard_get()
+        except tk.TclError:
+            return
+        if len(text) > 4000:
+            return
+        links = [ln.strip() for ln in text.splitlines() if re.fullmatch(r"https?://\S+", ln.strip())]
+        key = "\n".join(links)
+        if not links or key == self._clip_seen:
+            return
+        self._clip_seen = key  # offered once; copying something else offers again
+        have = set(self._get_urls()) | {i["url"] for i in self.items}
+        links = [ln for ln in links if ln not in have]
+        if not links:
+            return
+        self._clip_links = links
+        more = f" and {len(links) - 1} more" if len(links) > 1 else ""
+        self.clip_label.configure(text=f"Add {self._short(links[0], 60)}{more} from the clipboard?")
+        self.clip_strip.pack(fill="x", pady=(10, 0))
+
+    def _trim_notices(self):
+        """A frame whose children are all removed keeps its old height; collapse it."""
+        if not self.notices.pack_slaves():
+            self.notices.configure(height=1)
+
+    def _hide_clip(self):
+        self.clip_strip.pack_forget()
+        self._trim_notices()
+
+    def _add_clip(self):
+        self._add_links(self._clip_links)
+        self._hide_clip()
+
+    def _add_links(self, links):
+        have = set(self._get_urls())
+        links = [ln for ln in links if ln not in have]
+        if links:
+            existing = self.urls.get("1.0", "end").strip()
+            self.urls.insert("end", ("\n" if existing else "") + "\n".join(links))
+            self._on_change()
+
+    def _setup_dnd(self):
+        """Accept links dragged onto the window, if the tkdnd package is available (it is in the Flatpak)."""
+        try:
+            for base in (BUNDLE_DIR, APP_DIR):
+                folder = os.path.join(base, "tkdnd")
+                if os.path.isdir(folder):
+                    self.tk.call("lappend", "auto_path", folder)
+            self.tk.call("package", "require", "tkdnd")
+            command = self.register(self._on_drop)
+            for widget in (self, self.urls):
+                self.tk.call("tkdnd::drop_target", "register", str(widget), "*")
+                self.tk.call("bind", str(widget), "<<Drop>>", f"{command} [list %D]")
+            self.dnd = True
+        except tk.TclError:
+            self.dnd = False  # no tkdnd: pasting still works
+
+    def _on_drop(self, data):
+        self._add_links(LINK_RE.findall(data))
+        return "copy"
+
     def _need_link(self):
         self.status.set("Paste a link to start.")
         self.urls.focus_set()
@@ -2170,6 +2397,8 @@ class App(tk.Tk):
         d = filedialog.askdirectory(initialdir=self._val("output_dir") or str(Path.home()))
         if d:
             self.v["output_dir"].set(os.path.normpath(d))
+            if FLATPAK:
+                self._ensure_writable(d)  # tell them now, not at the first download
 
     def _browse_file(self, key, title, types, save=False):
         fn = filedialog.asksaveasfilename if save else filedialog.askopenfilename
