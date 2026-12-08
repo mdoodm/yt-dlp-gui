@@ -23,7 +23,7 @@ modules:
       - ./configure --prefix=/app --enable-threads --enable-64bit
       - make -j$FLATPAK_BUILDER_N_JOBS
       - make install
-      - chmod -R u+w /app/lib/tcl8.6 /app/lib/tcl8 || true
+      - chmod -R u+w /app/lib /app/bin
     sources:
       - type: archive
         url: https://downloads.sourceforge.net/tcl/tcl8.6.16-src.tar.gz
@@ -37,6 +37,7 @@ modules:
       - ./configure --prefix=/app --enable-threads --enable-64bit --enable-xft --with-tcl=/app/lib
       - make -j$FLATPAK_BUILDER_N_JOBS
       - make install
+      - chmod -R u+w /app/lib /app/bin
     sources:
       - type: archive
         url: https://downloads.sourceforge.net/tcl/tk8.6.16-src.tar.gz
