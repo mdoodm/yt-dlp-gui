@@ -70,6 +70,12 @@ class Prefs(ctx: Context) {
     var wifiOnly: Boolean
         get() = sp.getBoolean("wifi_only", false)
         set(v) = sp.edit().putBoolean("wifi_only", v).apply()
+    var appAutoUpdate: Boolean
+        get() = sp.getBoolean("app_auto_update", true)
+        set(v) = sp.edit().putBoolean("app_auto_update", v).apply()
+    var lastAppCheck: Long
+        get() = sp.getLong("last_app_check", 0)
+        set(v) = sp.edit().putLong("last_app_check", v).apply()
     var lastUpdate: Long
         get() = sp.getLong("last_update", 0)
         set(v) = sp.edit().putLong("last_update", v).apply()

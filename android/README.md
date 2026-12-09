@@ -6,6 +6,12 @@ A native Android build of the downloader: paste or share links, pick a preset, a
 - **Devices:** the release APK is arm64-v8a only, which is what the Samsung Galaxy A54 5G uses. Debug builds also include x86_64 so they run in Waydroid and emulators.
 - **Features:** download queue with progress, Retry and Retry all, the queue survives restarts, links shared from any app, presets (best, 1080p, 720p, MP3, M4A), up to 3 downloads at once, optional Wi-Fi-only, finished notification, yt-dlp auto-update.
 
+## Updating the app
+
+The app checks this repo's GitHub releases once a day (switch it off in Settings, or use **Check for app update**). A release counts as an Android build when its tag starts with `android-v` and it carries `yt-dlp-GUI-android.apk` and `SHA256SUMS.txt`. A newer build is downloaded, checked against the checksum, and handed to Android's installer, which asks you to confirm. Android requires that confirmation, and it only accepts an update signed with the same key as the installed app, so keep your keystore safe. The first time, Android asks you to allow installs from this app.
+
+To publish a build, bump `versionCode` and `versionName` in `app/build.gradle.kts`, then run `./release.sh`; it builds, signs, writes the checksum file and prints the `gh release create` command without running it.
+
 ## Android 16 / 17 and One UI notes
 
 - Edge-to-edge and predictive back are handled; the UI pads for system bars and the settings page uses the system back gesture.

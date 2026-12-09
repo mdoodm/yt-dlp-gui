@@ -1,0 +1,188 @@
+package io.github.mdoodm.ytdlpgui
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInstaller
+import android.net.Uri
+import android.provider.Settings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+
+/** A published Android build on GitHub: a release tagged `android-vX.Y.Z` carrying the APK and SHA256SUMS.txt. */
+data class AppRelease(val tag: String, val version: String, val apkUrl: String, val sumsUrl: String, val notes: String)
+
+sealed interface UpdateState {
+    data object Idle : UpdateState
+    data object Checking : UpdateState
+    data class Available(val rel: AppRelease) : UpdateState
+    data class Downloading(val rel: AppRelease, val percent: Int) : UpdateState
+    data class Ready(val rel: AppRelease, val file: File) : UpdateState
+    data class Failed(val message: String) : UpdateState
+}
+
+/**
+ * Updates this app from the project's GitHub releases. Android never lets an app install itself silently, so the
+ * flow is: find a newer release, download the APK, verify its SHA-256 against the release's SHA256SUMS.txt, then
+ * hand it to the system installer (one confirmation). The new APK must be signed with the same key as this one,
+ * which Android enforces itself.
+ */
+object Updater {
+    private const val REPO = "mdoodm/yt-dlp-gui"
+    private const val APK_NAME = "yt-dlp-GUI-android.apk"
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
+    val state: StateFlow<UpdateState> = _state.asStateFlow()
+
+    fun currentVersion(ctx: Context): String =
+        runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty()
+
+    internal fun versionTuple(v: String) = Regex("""\d+""").findAll(v).map { it.value.toInt() }.take(4).toList()
+
+    internal fun newer(candidate: String, current: String): Boolean {
+        val a = versionTuple(candidate); val b = versionTuple(current)
+        for (i in 0 until maxOf(a.size, b.size)) {
+            val x = a.getOrElse(i) { 0 }; val y = b.getOrElse(i) { 0 }
+            if (x != y) return x > y
+        }
+        return false
+    }
+
+    private fun get(url: String, limit: Int = 8 shl 20): ByteArray {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.setRequestProperty("User-Agent", "yt-dlp-gui-android"); c.setRequestProperty("Accept", "application/vnd.github+json")
+        c.connectTimeout = 20_000; c.readTimeout = 30_000
+        if (c.responseCode != 200) error("GitHub answered ${c.responseCode}")
+        return c.inputStream.use { it.readNBytes(limit) }
+    }
+
+    /** The newest Android release, or null if none exists. */
+    internal fun latest(): AppRelease? {
+        val arr = JSONArray(String(get("https://api.github.com/repos/$REPO/releases?per_page=30")))
+        var best: AppRelease? = null
+        for (i in 0 until arr.length()) {
+            val r = arr.getJSONObject(i)
+            val tag = r.getString("tag_name")
+            if (!tag.startsWith("android-v") || r.optBoolean("draft") || r.optBoolean("prerelease")) continue
+            val assets = r.getJSONArray("assets")
+            val urls = (0 until assets.length()).associate { assets.getJSONObject(it).let { a -> a.getString("name") to a.getString("browser_download_url") } }
+            val apk = urls[APK_NAME] ?: continue
+            val sums = urls["SHA256SUMS.txt"] ?: continue
+            val rel = AppRelease(tag, tag.removePrefix("android-v"), apk, sums, r.optString("body"))
+            if (best == null || newer(rel.version, best.version)) best = rel
+        }
+        return best
+    }
+
+    fun check(ctx: Context, manual: Boolean = false) {
+        val app = ctx.applicationContext
+        if (_state.value is UpdateState.Checking || _state.value is UpdateState.Downloading) return
+        _state.value = UpdateState.Checking
+        scope.launch {
+            try {
+                val rel = latest()
+                Downloads.prefs.lastAppCheck = System.currentTimeMillis()
+                if (rel == null || !newer(rel.version, currentVersion(app))) {
+                    _state.value = if (manual) UpdateState.Failed("You have the latest version (${currentVersion(app)}).") else UpdateState.Idle
+                } else {
+                    _state.value = UpdateState.Available(rel)
+                    if (Downloads.prefs.appAutoUpdate) download(app, rel)   // pre-download so installing is one tap
+                }
+            } catch (e: Exception) {
+                _state.value = if (manual) UpdateState.Failed("Could not check for updates: ${e.message}") else UpdateState.Idle
+            }
+        }
+    }
+
+    /** Called at start-up: at most once a day, and only when the user has automatic updates on. */
+    fun checkIfDue(ctx: Context) {
+        val p = Downloads.prefs
+        if (p.appAutoUpdate && System.currentTimeMillis() - p.lastAppCheck > 24 * 3600_000L) check(ctx)
+    }
+
+    fun download(ctx: Context, rel: AppRelease) {
+        val app = ctx.applicationContext
+        _state.value = UpdateState.Downloading(rel, 0)
+        scope.launch {
+            val dir = File(app.cacheDir, "update").apply { deleteRecursively(); mkdirs() }
+            val out = File(dir, APK_NAME)
+            try {
+                val sums = String(get(rel.sumsUrl, 1 shl 20))
+                val want = sums.lineSequence().map { it.trim().split(Regex("\\s+")) }
+                    .firstOrNull { it.size >= 2 && it.last().trimStart('*') == APK_NAME }?.first()?.lowercase()
+                    ?: error("the release has no checksum for the APK")
+                val c = URL(rel.apkUrl).openConnection() as HttpURLConnection
+                c.setRequestProperty("User-Agent", "yt-dlp-gui-android"); c.connectTimeout = 20_000; c.readTimeout = 30_000
+                if (c.responseCode != 200) error("download answered ${c.responseCode}")
+                val total = c.contentLengthLong
+                val md = MessageDigest.getInstance("SHA-256")
+                var done = 0L; var last = -1
+                c.inputStream.use { i -> out.outputStream().use { o ->
+                    val buf = ByteArray(1 shl 16)
+                    while (true) {
+                        val n = i.read(buf); if (n < 0) break
+                        o.write(buf, 0, n); md.update(buf, 0, n); done += n
+                        val pct = if (total > 0) (done * 100 / total).toInt() else 0
+                        if (pct != last) { last = pct; _state.value = UpdateState.Downloading(rel, pct) }
+                    }
+                } }
+                val got = md.digest().joinToString("") { "%02x".format(it) }
+                if (got != want) { out.delete(); error("the download does not match its checksum") }
+                _state.value = UpdateState.Ready(rel, out)
+            } catch (e: Exception) {
+                out.delete()
+                _state.value = UpdateState.Failed("Update failed: ${e.message}")
+            }
+        }
+    }
+
+    /** True when Android lets this app start installs; otherwise the user has to allow it once in system settings. */
+    fun canInstall(ctx: Context) = ctx.packageManager.canRequestPackageInstalls()
+
+    fun allowInstallsIntent(ctx: Context) =
+        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    fun install(ctx: Context, file: File) {
+        val installer = ctx.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            if (android.os.Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        }
+        val id = installer.createSession(params)
+        installer.openSession(id).use { s ->
+            file.inputStream().use { i -> s.openWrite("app.apk", 0, file.length()).use { o -> i.copyTo(o); s.fsync(o) } }
+            val pi = PendingIntent.getBroadcast(ctx, id, Intent(ctx, InstallResult::class.java).setPackage(ctx.packageName),
+                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            s.commit(pi.intentSender)
+        }
+    }
+
+    fun failed(message: String) { _state.value = UpdateState.Failed(message) }
+    fun dismiss() { _state.value = UpdateState.Idle }
+}
+
+/** Receives the installer's progress; shows the system confirmation when Android needs one. */
+class InstallResult : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -1)) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                @Suppress("DEPRECATION")
+                val confirm = if (android.os.Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                              else intent.getParcelableExtra(Intent.EXTRA_INTENT)
+                confirm?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let { ctx.startActivity(it) }
+            }
+            PackageInstaller.STATUS_SUCCESS -> Unit  // the app restarts into the new version
+            else -> Updater.failed("Install did not finish: " + (intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "cancelled"))
+        }
+    }
+}

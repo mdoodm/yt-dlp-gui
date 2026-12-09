@@ -127,6 +127,7 @@ private fun MainPage(shared: androidx.compose.runtime.MutableState<String?>, ope
     LaunchedEffect(shared.value) { shared.value?.let { go(it); shared.value = null } }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        UpdateBanner()
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("yt-dlp downloader", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             TextButton(onClick = openSettings) { Text("Settings", color = Muted) }
@@ -163,6 +164,34 @@ private fun MainPage(shared: androidx.compose.runtime.MutableState<String?>, ope
             items(items.asReversed(), key = { it.id }) { QueueRow(it) }
         }
         Text(engine, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
+    }
+}
+
+@Composable
+private fun UpdateBanner() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val st by Updater.state.collectAsState()
+    val s = st
+    if (s is UpdateState.Idle || s is UpdateState.Checking) return
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF3A2A1A)).padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        val msg = when (s) {
+            is UpdateState.Available -> "yt-dlp GUI ${s.rel.version} is available"
+            is UpdateState.Downloading -> "Downloading ${s.rel.version}… ${s.percent}%"
+            is UpdateState.Ready -> "yt-dlp GUI ${s.rel.version} is ready to install"
+            is UpdateState.Failed -> s.message
+            else -> ""
+        }
+        Text(msg, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        when (s) {
+            is UpdateState.Available -> TextButton(onClick = { Updater.download(ctx, s.rel) }) { Text("Download") }
+            is UpdateState.Ready -> TextButton(onClick = {
+                if (Updater.canInstall(ctx)) Updater.install(ctx, s.file)
+                else { Toast.makeText(ctx, "Allow installs from this app, then tap Install again", Toast.LENGTH_LONG).show(); ctx.startActivity(Updater.allowInstallsIntent(ctx)) }
+            }) { Text("Install") }
+            else -> Unit
+        }
+        if (s !is UpdateState.Downloading) TextButton(onClick = { Updater.dismiss() }) { Text("Dismiss", color = Muted) }
     }
 }
 
@@ -238,6 +267,12 @@ private fun SettingsPage(back: () -> Unit) {
         Toggle("Only download on Wi‑Fi or unmetered networks", wifi) { wifi = it; p.wifiOnly = it }
         Toggle("Notify me when downloads finish", notify) { notify = it; p.notify = it }
         Toggle("Keep yt-dlp up to date automatically", auto) { auto = it; p.autoUpdate = it }
+        var appAuto by remember { mutableStateOf(p.appAutoUpdate) }
+        Toggle("Check GitHub for new versions of this app", appAuto) { appAuto = it; p.appAutoUpdate = it }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("This app ${BuildConfigVersion(ctx)}", color = Muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            Button(onClick = { Updater.check(ctx, manual = true); back() }) { Text("Check for app update") }
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(engine, color = Muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
             Button(onClick = { Downloads.updateNow() }) { Text("Update now") }
