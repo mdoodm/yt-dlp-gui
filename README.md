@@ -15,7 +15,7 @@ A dark-themed desktop app for Windows and Linux for [yt-dlp](https://github.com/
 - **Playlists and clips:** single video or the whole playlist, item ranges, a download archive that skips videos you already have, time-range clips, split by chapter.
 - **Network:** rate limit, retries, concurrent fragments, sleep, proxy.
 - **Authentication:** cookies from your browser or a cookies file, username / password / 2FA, video passwords, `.netrc`. Passwords are never saved to disk and show as `********` in the preview and the log.
-- **One-click setup:** a banner offers to install whatever is missing, and Settings (Ctrl+,) installs or updates yt-dlp, ffmpeg and Deno from their official GitHub releases, optionally automatically. With automatic updates on, YT-DLP GUI itself is updated too: a source `.pyw` is replaced in place (the old file is kept as `.bak`), and the Windows build downloads the release, checks it against `SHA256SUMS.txt` and installs it when you click **Restart to finish update**. The Flatpak updates through `flatpak update`. No admin rights or installers needed.
+- **One-click setup:** a banner offers to install whatever is missing, and Settings (Ctrl+,) installs or updates yt-dlp, ffmpeg and Deno from their official GitHub releases, optionally automatically. With automatic updates on, YT-DLP GUI itself is updated too: a source `.pyw` is replaced in place (the old file is kept as `.bak`), and the Windows build downloads the release, checks it against `SHA256SUMS.txt` and installs it when you click **Restart to finish update**. On the Flatpak, which cannot replace itself, it downloads `YT-DLP-GUI-<arch>.flatpak` from the release, checks it against `SHA256SUMS.txt`, and gives you the `flatpak install --user --reinstall` command (copied to your clipboard). Settings shows which system the app detected, and every download is chosen for it: Windows or Linux, x86_64 or aarch64. No admin rights or installers needed.
 - **Live log** with colour-coded output and a single updating progress line. It can be expanded to fill the window.
 - **Remembers your settings** between sessions (`%APPDATA%\yt-dlp-gui\settings.json` on Windows, `~/.config/yt-dlp-gui/settings.json` on Linux).
 
@@ -66,6 +66,10 @@ To run from source on Linux, install Python 3.10+ with Tk (e.g. `python3-tkinter
 ### Android
 
 An Android build (Android 10 and up, tuned for Android 16 and the Galaxy A54 5G) lives in [android/](android/README.md).
+
+### Publishing a Flatpak update
+
+Run `flatpak/make-bundle.sh`, then attach `flatpak/out/*` to a GitHub release tagged to match `APP_VERSION`. Without that asset, Flatpak users only see that a new version exists.
 
 ## Building (Windows exe)
 

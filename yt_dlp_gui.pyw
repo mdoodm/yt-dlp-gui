@@ -184,13 +184,20 @@ def version_tuple(tag):
 
 def app_update_mode():
     """How this copy of the app can replace itself: "zip" (Windows folder build), "script" (a .pyw
-    run from source), or None (Flatpak and other managed installs update through their own tool)."""
+    run from source), "bundle" (Flatpak: a .flatpak file is fetched for you to install), or None."""
     if FLATPAK:
-        return None
+        return "bundle"
     if FROZEN:
         return "zip" if WINDOWS and os.access(APP_DIR, os.W_OK) else None
     path = os.path.abspath(sys.argv[0])
     return "script" if path.endswith((".pyw", ".py")) and os.access(path, os.W_OK) else None
+
+
+def system_label():
+    """What this copy is running on, as used for choosing which update to fetch."""
+    arch = platform.machine().lower() or "unknown"
+    kind = "Flatpak" if FLATPAK else "Windows exe" if (WINDOWS and FROZEN) else "Windows" if WINDOWS else "Linux"
+    return f"{kind} ({arch})"
 
 
 def age_days(iso_stamp):
@@ -366,6 +373,7 @@ DIM = "#8A96A8"
 WHITE = "#E8EDF3"
 BLUE = "#6EA8FF"            # primary actions, focus and the running state
 GREEN = "#5FD68D"           # done
+GREEN_DIM = "#1F5A3A"       # the off phase of the blinking cursor
 YELLOW = "#F2C94C"          # stopped, waiting, warnings
 RED = "#FF6B6B"             # failed
 BG = BLACK
@@ -866,13 +874,13 @@ class App(tk.Tk):
         self._show_log(self.v["log_open"].get())
 
     def _blink_cursor(self):
-        if getattr(self, "running", None):
-            self._cursor_on = not self._cursor_on
-            self.cursor.configure(background=GREEN if self._cursor_on else BG)
+        if getattr(self, "running", None) or getattr(self, "busy", False):
+            self._cursor_on = not self._cursor_on  # bright green <-> dark green, so it reads as a green blink
+            self.cursor.configure(background=GREEN if self._cursor_on else GREEN_DIM)
         else:
             self._cursor_on = True
             self.cursor.configure(background=DIM)
-        self.after(530, self._blink_cursor)
+        self.after(450, self._blink_cursor)
 
     def _show_log(self, open_):
         self.v["log_open"].set(open_)
@@ -1178,7 +1186,7 @@ class App(tk.Tk):
         ttk.Checkbutton(upd, text="Keep yt-dlp, ffmpeg and Deno up to date", variable=self.v["auto_update"],
                         style="Tab.Switch.TCheckbutton").pack(side="left")
         ttk.Button(upd, text="Check now", command=lambda: self._check_updates(True)).pack(side="left", padx=(16, 0))
-        ttk.Label(upd, text=f"{APP_NAME} {APP_VERSION} by {APP_AUTHOR}", style="Tab.Data.TLabel").pack(side="left", padx=(12, 0))
+        ttk.Label(upd, text=f"{APP_NAME} {APP_VERSION} by {APP_AUTHOR}  \u00b7  {system_label()}", style="Tab.Data.TLabel").pack(side="left", padx=(12, 0))
 
         dl = ttk.LabelFrame(f, text="Downloads", padding=8, style="Tab.TLabelframe")
         dl.grid(row=6, column=0, columnspan=4, sticky="ew", pady=(0, 10))
@@ -1580,7 +1588,7 @@ class App(tk.Tk):
                         self._install_app_update(tag)
                         self.q.put(("appupdated", tag))
                     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as e:
-                        self.q.put(("err", f"Could not update {APP_NAME}: {e}"))
+                        self.q.put(("line" if FLATPAK else "err", f"Could not update {APP_NAME}: {e}"))
             elif manual:
                 self.q.put(("line", f"{APP_NAME} {APP_VERSION} is the latest version."))
         except (OSError, ValueError, KeyError) as e:
@@ -1635,7 +1643,10 @@ class App(tk.Tk):
         """Update in place where we can; otherwise send the user to the release page."""
         tag = getattr(self, "new_tag", None)
         if getattr(self, "staged_update", None):
-            self._restart_into_update()
+            if FLATPAK:
+                self._show_flatpak_install()
+            else:
+                self._restart_into_update()
         elif tag and app_update_mode():
             self._start(f"Updating to {tag}", self._app_update_worker, tag)
         else:
@@ -1677,6 +1688,29 @@ class App(tk.Tk):
             self.q.put(("line", f"Replaced {path} (previous version kept as .bak)."))
             return
         assets = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
+        if mode == "bundle":
+            arch = "aarch64" if ARM else "x86_64"
+            fname = next((n for n in assets if n.lower().endswith(".flatpak") and arch in n.lower()), None) or \
+                next((n for n in assets if n.lower().endswith(".flatpak")), None)
+            if not fname or "SHA256SUMS.txt" not in assets:
+                raise ValueError(f"this release has no Flatpak for {arch} with checksums")
+            sums = self._get_bytes(assets["SHA256SUMS.txt"], 1 << 20).decode("utf-8", "replace")
+            want = next((ln.split()[0].lower() for ln in sums.splitlines()
+                         if ln.split() and ln.split()[-1].lstrip("*") == fname), None)
+            if not want:
+                raise ValueError("no checksum is listed for the download")
+            blob = self._get_bytes(assets[fname])
+            import hashlib
+            if hashlib.sha256(blob).hexdigest() != want:
+                raise ValueError("the download does not match its checksum")
+            stage = os.path.join(DATA_DIR, "yt-dlp-gui", "update")
+            shutil.rmtree(stage, ignore_errors=True)
+            os.makedirs(stage)
+            self.staged_update = os.path.join(stage, fname)
+            with open(self.staged_update, "wb") as fh:
+                fh.write(blob)
+            self.q.put(("line", f"Update {tag} is downloaded and verified: {self.staged_update}"))
+            return
         zname = next((n for n in assets if n.lower().endswith(".zip") and "win" in n.lower()), None)
         if not zname or "SHA256SUMS.txt" not in assets:
             raise ValueError("this release has no Windows build with checksums")
@@ -1729,8 +1763,18 @@ class App(tk.Tk):
         if gone:
             subprocess.Popen(["cmd", "/c", bat], creationflags=0x08000000 | 0x00000008, close_fds=True)
 
+    def _show_flatpak_install(self):
+        """A sandboxed app cannot install itself, so give the exact command and copy it for the user."""
+        cmd = f"flatpak install --user --reinstall -y '{self.staged_update}'"
+        self.clipboard_clear()
+        self.clipboard_append(cmd)
+        self._dialog("The update is downloaded and checked. Close the app, then run this in a terminal "
+                     "(it is already copied to your clipboard):\n\n" + cmd)
+
     def _app_updated(self, tag):
-        if app_update_mode() == "zip":
+        if app_update_mode() == "bundle":
+            self.upd_btn.configure(text="How to install the update")
+        elif app_update_mode() == "zip":
             self.upd_btn.configure(text="Restart to finish update")
         else:  # the new script is already on disk; it runs the next time the app opens
             self.new_tag = None

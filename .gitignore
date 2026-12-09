@@ -17,3 +17,5 @@ __pycache__/
 Thumbs.db
 desktop.ini
 graphify-out/
+.flatpak-repo/
+flatpak/out/
