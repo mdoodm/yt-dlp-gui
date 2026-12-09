@@ -1,0 +1,30 @@
+# yt-dlp GUI for Android
+
+A native Android build of the downloader: paste or share links, pick a preset, and downloads land in `Downloads/yt-dlp GUI`. It bundles yt-dlp, Python and ffmpeg through [youtubedl-android](https://github.com/JunkFood02/youtubedl-android) and keeps yt-dlp up to date on its own.
+
+- **Targets:** Android 16 (API 36); runs on Android 10+ (minSdk 29) and is meant to run on Android 17 as well.
+- **Devices:** the release APK is arm64-v8a only, which is what the Samsung Galaxy A54 5G uses. Debug builds also include x86_64 so they run in Waydroid and emulators.
+- **Features:** download queue with progress, Retry and Retry all, the queue survives restarts, links shared from any app, presets (best, 1080p, 720p, MP3, M4A), up to 3 downloads at once, optional Wi-Fi-only, finished notification, yt-dlp auto-update.
+
+## Android 16 / 17 and One UI notes
+
+- Edge-to-edge and predictive back are handled; the UI pads for system bars and the settings page uses the system back gesture.
+- Downloads run in a `dataSync` foreground service so they keep going with the screen off. Android 15+ ends such services after about six hours; the app stops cleanly then and the rows can be retried.
+- Files are written with MediaStore, so no storage permission is needed. Notifications ask for permission the first time you download.
+- Native libraries are 16 KB page aligned (checked with `zipalign -P 16` and the ELF headers), so the app also works on 16 KB-page devices.
+- Samsung One UI may still put apps to sleep. If downloads stop in the background, set the app's battery usage to **Unrestricted** (Settings has a shortcut).
+- To sideload, turn off **Auto Blocker** (Settings > Security and privacy) or allow installs from your file manager.
+- Android 17 (API 37) is not yet a compile target here because the pinned Android Gradle Plugin predates it; behaviour on 17 relies on target 36 compatibility.
+
+## Building
+
+Needs the Android SDK (platform 36, build-tools 36) and Podman. Gradle runs in a container:
+
+```sh
+cd android
+./build.sh assembleDebug     # app/build/outputs/apk/debug/app-debug.apk
+./build.sh assembleRelease   # unsigned unless YTDLPGUI_KEYSTORE points at your keystore
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+The release APK is unsigned until you sign it; Android will not install an unsigned APK. Set `YTDLPGUI_KEYSTORE` to your own keystore and `build.sh` asks for its password.

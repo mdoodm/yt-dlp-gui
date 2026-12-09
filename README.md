@@ -63,6 +63,10 @@ Then click **Install now** to get yt-dlp, ffmpeg and Deno. They are stored in `~
 
 To run from source on Linux, install Python 3.10+ with Tk (e.g. `python3-tkinter` on Fedora, `python3-tk` on Debian/Ubuntu) and run `python3 yt_dlp_gui.pyw`.
 
+### Android
+
+An Android build (Android 10 and up, tuned for Android 16 and the Galaxy A54 5G) lives in [android/](android/README.md).
+
 ## Building (Windows exe)
 
 Double-click **`build.bat`**, or run `build.bat /nopause` from a terminal. It will:
