@@ -178,6 +178,15 @@ def latest_stamp(name):
     return github_json(f"repos/{info['repo']}/releases/latest")["tag_name"]
 
 
+def latest_app_tag():
+    """Newest desktop release tag (vX.Y.Z). Android builds live in the same repo as android-vX.Y.Z and are skipped."""
+    rels = github_json(f"repos/{APP_REPO}/releases?per_page=30")
+    tags = [r["tag_name"] for r in rels if re.fullmatch(r"v\d+(\.\d+)*", r["tag_name"]) and not r.get("draft") and not r.get("prerelease")]
+    if not tags:
+        raise ValueError("no desktop release found")
+    return max(tags, key=version_tuple)
+
+
 def version_tuple(tag):
     return tuple(int(n) for n in re.findall(r"\d+", tag)[:4])
 
@@ -1580,7 +1589,7 @@ class App(tk.Tk):
             except (OSError, ValueError, zipfile.BadZipFile, tarfile.TarError) as e:
                 self.q.put(("err", f"{name}: update failed: {e}"))
         try:
-            tag = github_json(f"repos/{APP_REPO}/releases/latest")["tag_name"]
+            tag = latest_app_tag()
             if version_tuple(tag) > version_tuple(APP_VERSION):
                 self.q.put(("appupdate", tag))
                 self.q.put(("line", f"{APP_NAME} {tag} is available (you have {APP_VERSION})."))
