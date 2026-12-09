@@ -1,4 +1,4 @@
-"""yt-dlp GUI - a Tkinter front end for yt-dlp on Windows and Linux.
+"""YT-DLP GUI by mdoodm - a Tkinter front end for yt-dlp on Windows and Linux.
 
 Windows: double-click this .pyw file to run it without a console window, or build a
 standalone .exe with build.bat. Settings are saved to
@@ -33,7 +33,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tkinter import filedialog, ttk
 
-APP_NAME = "yt-dlp GUI"
+APP_NAME = "YT-DLP GUI"
+APP_AUTHOR = "mdoodm"
 APP_VERSION = "1.2.0"
 APP_REPO = "mdoodm/yt-dlp-gui"
 UPDATE_INTERVAL = 24 * 3600  # automatic checks run at most once a day
@@ -710,7 +711,7 @@ class App(tk.Tk):
     def _build_ui(self):
         header = ttk.Frame(self, padding=(16, 12, 16, 0))
         header.pack(fill="x")
-        ttk.Label(header, text="yt-dlp", style="Word.TLabel").pack(side="left")
+        ttk.Label(header, text="YT-DLP GUI", style="Word.TLabel").pack(side="left")
         # block cursor: blinks green only while downloads run, dim otherwise
         self.cursor = tk.Frame(header, width=max(8, int(10 * self.scale)), height=max(14, int(18 * self.scale)),
                                background=DIM)
@@ -1177,7 +1178,7 @@ class App(tk.Tk):
         ttk.Checkbutton(upd, text="Keep yt-dlp, ffmpeg and Deno up to date", variable=self.v["auto_update"],
                         style="Tab.Switch.TCheckbutton").pack(side="left")
         ttk.Button(upd, text="Check now", command=lambda: self._check_updates(True)).pack(side="left", padx=(16, 0))
-        ttk.Label(upd, text=f"yt-dlp GUI {APP_VERSION}", style="Tab.Data.TLabel").pack(side="left", padx=(12, 0))
+        ttk.Label(upd, text=f"{APP_NAME} {APP_VERSION} by {APP_AUTHOR}", style="Tab.Data.TLabel").pack(side="left", padx=(12, 0))
 
         dl = ttk.LabelFrame(f, text="Downloads", padding=8, style="Tab.TLabelframe")
         dl.grid(row=6, column=0, columnspan=4, sticky="ew", pady=(0, 10))
@@ -1573,17 +1574,17 @@ class App(tk.Tk):
             tag = github_json(f"repos/{APP_REPO}/releases/latest")["tag_name"]
             if version_tuple(tag) > version_tuple(APP_VERSION):
                 self.q.put(("appupdate", tag))
-                self.q.put(("line", f"yt-dlp GUI {tag} is available (you have {APP_VERSION})."))
+                self.q.put(("line", f"{APP_NAME} {tag} is available (you have {APP_VERSION})."))
                 if not manual and app_update_mode() and self.v["auto_update"].get():
                     try:  # automatic updates install the app too (a script is replaced; Windows stages it)
                         self._install_app_update(tag)
                         self.q.put(("appupdated", tag))
                     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as e:
-                        self.q.put(("err", f"Could not update yt-dlp GUI: {e}"))
+                        self.q.put(("err", f"Could not update {APP_NAME}: {e}"))
             elif manual:
-                self.q.put(("line", f"yt-dlp GUI {APP_VERSION} is the latest version."))
+                self.q.put(("line", f"{APP_NAME} {APP_VERSION} is the latest version."))
         except (OSError, ValueError, KeyError) as e:
-            self.q.put(("err", f"Could not check for a new yt-dlp GUI: {e}"))
+            self.q.put(("err", f"Could not check for a new {APP_NAME}: {e}"))
         self.q.put(("line", f"Updated {updated} component{'s' if updated != 1 else ''}."
                     if updated else "Components are up to date."))
         self.q.put(("refresh", None))
@@ -1624,7 +1625,7 @@ class App(tk.Tk):
     def _show_app_update(self, tag):
         self.new_tag = tag
         can = app_update_mode()
-        self.upd_btn.configure(text=f"Update to {tag}" if can else f"yt-dlp GUI {tag} is available")
+        self.upd_btn.configure(text=f"Update to {tag}" if can else f"{APP_NAME} {tag} is available")
         self.upd_btn.pack(side="right", padx=(0, 16), pady=(4, 0))
 
     def _open_releases(self):
@@ -1646,7 +1647,7 @@ class App(tk.Tk):
             self.q.put(("appupdated", tag))
             self.q.put(("done", 0))
         except (OSError, ValueError, KeyError, zipfile.BadZipFile) as e:
-            self.q.put(("err", f"Could not update yt-dlp GUI: {e}"))
+            self.q.put(("err", f"Could not update {APP_NAME}: {e}"))
             self.q.put(("done", 1))
 
     def _get_bytes(self, url, limit=300 << 20):

@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=yt-dlp GUI
+Name=YT-DLP GUI
 Comment=Download videos and audio with yt-dlp
 Exec=yt-dlp-gui
 Icon=io.github.mdoodm.YtDlpGui

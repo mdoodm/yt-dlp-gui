@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
   <id>io.github.mdoodm.YtDlpGui</id>
-  <name>yt-dlp GUI</name>
+  <name>YT-DLP GUI</name>
+  <developer id="io.github.mdoodm"><name>mdoodm</name></developer>
   <summary>Dark-themed front end for yt-dlp</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>LicenseRef-proprietary</project_license>

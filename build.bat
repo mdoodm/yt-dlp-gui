@@ -1,5 +1,5 @@
 @echo off
-rem Builds yt-dlp GUI with PyInstaller.
+rem Builds YT-DLP GUI with PyInstaller.
 rem
 rem   build.bat            Folder build (recommended): dist\yt-dlp-GUI\ and dist\yt-dlp-GUI-win64.zip.
 rem                        Nothing is unpacked at startup, so antivirus/sandbox reports stay quiet.

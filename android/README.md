@@ -1,4 +1,4 @@
-# yt-dlp GUI for Android
+# YT-DLP GUI for Android
 
 A native Android build of the downloader: paste or share links, pick a preset, and downloads land in `Downloads/yt-dlp GUI`. It bundles yt-dlp, Python and ffmpeg through [youtubedl-android](https://github.com/JunkFood02/youtubedl-android) and keeps yt-dlp up to date on its own.
 
@@ -34,3 +34,5 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 The release APK is unsigned until you sign it; Android will not install an unsigned APK. Set `YTDLPGUI_KEYSTORE` to your own keystore and `build.sh` asks for its password.
+
+By [mdoodm](https://github.com/mdoodm).

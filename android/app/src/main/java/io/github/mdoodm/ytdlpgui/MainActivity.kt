@@ -177,7 +177,7 @@ private fun Wordmark(busy: Boolean) {
     var on by remember { mutableStateOf(true) }
     if (busy && !still) LaunchedEffect(Unit) { while (true) { delay(530); on = !on } }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("yt-dlp", color = Term.Blue, fontFamily = DataMono, fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 1, softWrap = false)
+        Text("YT-DLP GUI", color = Term.Blue, fontFamily = DataMono, fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 1, softWrap = false)
         Box(Modifier.padding(start = 2.dp).size(width = 7.dp, height = 13.dp)
             .background(if (!busy) Term.Dim else if (on || still) Term.Green else Color.Transparent))
     }
@@ -375,7 +375,7 @@ private fun SettingsScreen(padding: PaddingValues) {
             Panel {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f)) {
-                        Text("This app", color = Term.Dim, style = MaterialTheme.typography.bodyMedium)
+                        Text("YT-DLP GUI by mdoodm", color = Term.Dim, style = MaterialTheme.typography.bodyMedium)
                         Text(version, fontFamily = DataMono, style = MaterialTheme.typography.bodyMedium)
                     }
                     OutlineKey("Check now", { Updater.check(ctx, manual = true) })

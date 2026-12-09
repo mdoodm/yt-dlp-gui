@@ -1,4 +1,4 @@
-# yt-dlp GUI
+# YT-DLP GUI
 
 A dark-themed desktop app for Windows and Linux for [yt-dlp](https://github.com/yt-dlp/yt-dlp): paste links, pick options, and download, with no command line needed. On Windows it ships as a standalone `.exe` with yt-dlp bundled inside; on Linux it's available as a Flatpak.
 
@@ -15,7 +15,7 @@ A dark-themed desktop app for Windows and Linux for [yt-dlp](https://github.com/
 - **Playlists and clips:** single video or the whole playlist, item ranges, a download archive that skips videos you already have, time-range clips, split by chapter.
 - **Network:** rate limit, retries, concurrent fragments, sleep, proxy.
 - **Authentication:** cookies from your browser or a cookies file, username / password / 2FA, video passwords, `.netrc`. Passwords are never saved to disk and show as `********` in the preview and the log.
-- **One-click setup:** a banner offers to install whatever is missing, and Settings (Ctrl+,) installs or updates yt-dlp, ffmpeg and Deno from their official GitHub releases, optionally automatically. With automatic updates on, yt-dlp GUI itself is updated too: a source `.pyw` is replaced in place (the old file is kept as `.bak`), and the Windows build downloads the release, checks it against `SHA256SUMS.txt` and installs it when you click **Restart to finish update**. The Flatpak updates through `flatpak update`. No admin rights or installers needed.
+- **One-click setup:** a banner offers to install whatever is missing, and Settings (Ctrl+,) installs or updates yt-dlp, ffmpeg and Deno from their official GitHub releases, optionally automatically. With automatic updates on, YT-DLP GUI itself is updated too: a source `.pyw` is replaced in place (the old file is kept as `.bak`), and the Windows build downloads the release, checks it against `SHA256SUMS.txt` and installs it when you click **Restart to finish update**. The Flatpak updates through `flatpak update`. No admin rights or installers needed.
 - **Live log** with colour-coded output and a single updating progress line. It can be expanded to fill the window.
 - **Remembers your settings** between sessions (`%APPDATA%\yt-dlp-gui\settings.json` on Windows, `~/.config/yt-dlp-gui/settings.json` on Linux).
 
@@ -113,6 +113,10 @@ This app is a front end. The components it bundles or downloads keep their own l
 - [FFmpeg builds by yt-dlp](https://github.com/yt-dlp/FFmpeg-Builds): GPL (downloaded on request, not bundled)
 - [Deno](https://github.com/denoland/deno): MIT (downloaded on request, not bundled)
 - [PyInstaller](https://pyinstaller.org): used only to build the exe
+
+## Credits
+
+YT-DLP GUI is written and maintained by [mdoodm](https://github.com/mdoodm). It is a front end for [yt-dlp](https://github.com/yt-dlp/yt-dlp), which does the actual downloading.
 
 ## Disclaimer
 

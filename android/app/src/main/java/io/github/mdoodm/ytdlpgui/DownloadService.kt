@@ -88,7 +88,7 @@ class DownloadService : Service() {
 
     private fun build(text: String, pct: Int, indeterminate: Boolean) =
         NotificationCompat.Builder(this, PROGRESS_CH).setSmallIcon(R.drawable.ic_notify)
-            .setContentTitle("yt-dlp GUI").setContentText(text).setOngoing(true).setOnlyAlertOnce(true)
+            .setContentTitle("YT-DLP GUI").setContentText(text).setOngoing(true).setOnlyAlertOnce(true)
             .setProgress(100, pct, indeterminate).setContentIntent(open())
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addAction(0, "Stop all", PendingIntent.getService(this, 1, Intent(this, StopReceiverService::class.java), PendingIntent.FLAG_IMMUTABLE))
