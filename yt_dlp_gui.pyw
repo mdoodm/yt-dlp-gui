@@ -25,6 +25,7 @@ import tempfile
 import threading
 import time
 import tkinter as tk
+import tkinter.font as tkfont
 import urllib.request
 import webbrowser
 import zipfile
@@ -356,95 +357,142 @@ def first_token(s):
 
 
 # ------------------------------------------------------------------ theme
-BG = "#17181c"
-SURFACE = "#22242a"
-FIELD = "#2a2d34"
-HOVER = "#33363f"
-BORDER = "#3a3d46"
-FG = "#e8e9ed"
-MUTED = "#9096a3"
-DISABLED = "#5c616c"
-ACCENT = "#ff4f5e"          # highlights: ticks, focus, selected tab, progress
-PRIMARY = "#d13644"         # filled primary button; white text on it is 4.9:1
-PRIMARY_HOVER = "#c02f3c"
-PRIMARY_PRESSED = "#a92935"
-BUTTON = "#2c2f36"
-BUTTON_EDGE = "#555a66"
-FIELD_EDGE = "#6b7080"      # 3:1 against the tab surface, so empty fields stay visible
-LOG_ERR = "#ffb454"  # amber: problems and warnings. Red is kept for the primary action and focus
-LOG_INFO = "#79b8ff"
-LOG_OK = "#7ee787"
+# Stingray design language: true black, raised panels with hairline rules, colour only ever carries meaning
+BLACK = "#000000"
+PANEL = "#0E1218"
+RULE = "#222A36"
+DIM = "#8A96A8"
+WHITE = "#E8EDF3"
+BLUE = "#6EA8FF"            # primary actions, focus and the running state
+GREEN = "#5FD68D"           # done
+YELLOW = "#F2C94C"          # stopped, waiting, warnings
+RED = "#FF6B6B"             # failed
+BG = BLACK
+SURFACE = PANEL
+FIELD = BLACK               # inputs sit inset in their panel
+HOVER = "#1A212C"
+RAISED = "#151A22"          # the header Settings button, one step above a panel
+RAISED_HOVER = "#212A37"
+BORDER = RULE
+FG = WHITE
+MUTED = DIM
+DISABLED = "#566073"
+ACCENT = BLUE               # highlights: ticks, focus, selected tab, progress
+ON_BLUE = BLACK             # text on a blue fill (11:1)
+PRIMARY = BLUE              # filled primary button
+PRIMARY_HOVER = "#8DBBFF"
+PRIMARY_PRESSED = "#5A93E6"
+BUTTON = PANEL
+BUTTON_EDGE = "#3A4556"
+FIELD_EDGE = "#3A4556"      # visible against both the panel and the black window
+STATE_COLOUR = {"queued": RULE, "running": BLUE, "done": GREEN, "failed": RED, "stopped": YELLOW}
+LOG_ERR = RED
+LOG_WARN = YELLOW
+LOG_INFO = BLUE
+LOG_OK = GREEN
+SEL_FG = BLACK
 if WINDOWS:
     FONT = ("Segoe UI", 10)
     FONT_BOLD = ("Segoe UI Semibold", 10)
-    FONT_TITLE = ("Segoe UI Semibold", 17)
+    FONT_WORD = ("Consolas", 18, "bold")
     MONO = ("Cascadia Mono", 10) if sys.getwindowsversion().build >= 22000 else ("Consolas", 10)
+    MONO_SMALL = (MONO[0], 9)
+    MONO_FAMILIES = ("IBM Plex Mono", "Cascadia Mono", "Consolas")
 else:  # Tk falls back to a default font when a family is missing
     FONT = ("sans-serif", 10)  # resolved by fontconfig, so it follows the desktop's fonts
     FONT_BOLD = ("sans-serif", 10, "bold")
-    FONT_TITLE = ("sans-serif", 18, "bold")
+    FONT_WORD = ("monospace", 18, "bold")
     MONO = ("monospace", 10)
+    MONO_SMALL = ("monospace", 9)
+    MONO_FAMILIES = ("IBM Plex Mono", "DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono")
+
+
+def pick_mono(win):
+    """Use IBM Plex Mono for measured data when installed, else the first available fallback."""
+    global MONO, MONO_SMALL, FONT_WORD
+    try:
+        have = set(tkfont.families(win))
+    except tk.TclError:
+        return
+    for fam in MONO_FAMILIES:
+        if fam in have:
+            MONO, MONO_SMALL, FONT_WORD = (fam, 10), (fam, 9), (fam, 18, "bold")
+            return
+
 
 # 20px checkbox / radio indicators and 40x22 switch (antialiased PNGs, base64)
 ICONS = {
-    "cb_off": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAAB/0lEQVR42tWVsWsUQRTGv/d2JsdeTDiSIBLlMN4hV4iVhYWSSsw/cP+ASAqtLKxCmDuClYWVV6TwH9g2RSzFxsJKLETUhJAEEQlHvNtld2bnWdwFVs0ZE67xgylm4PvxZt7HG6AgESFjjMI/yhijRISKZ4WNEEACAM3mo7A8P11Ct3s8qVJBvH+YRtGz5HcvFQ/uPXw8PxVW2kqpu97LORFPf1RAJEQszNRzzr38kXTNi+dP948YZIzhdrsly8srF8Lp8hsOVHXr8wdYZ8FEEPm1OCLAi0ArjYVaAz53O8lhfHN9/clXY1qkADBATpfba0Ggqq9fbaYHB98nmBmQEY9HgPcee7vb2e3Fpaoul9YAug+YgABQs/lg8uLlS5+2vnw8//7dW4TlSRLxf20IESOJ+3Lt+g0sXLn6bW97tx5Fnb4CIFqLBhA6Z4k5EBEPETmhxx7MAZyzBCAcMoQBQOsJAeCJCKPveZwEAw/8kAEuZhBnVNHLGLP+IyARyVkhRS8DgLUZAeBBVE7TGzqKFw8ZUADIWrIAEqX0lPc5iBjAycH2PodSWgAkQwaxMSaIok7PWrtRqzdoZnYuS5K+ZFkqWTpiZakkSV9mZueyWr1B1tqNKOr0jDGBGpQiZOOVVaWCO7cWl04zHEp57nZsnK4Opk3Lj398jXvAYtxfwE9EcTxIAcYfpgAAAABJRU5ErkJggg==",
-    "cb_hover": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAACN0lEQVR42tWVzUocQRSFz63qHrvEMf4GYmAWgQh5g+xig2kZ8AncxqU7tzHtz9rdPIO7EQKGzoyBmo1M8gTCLLLIQgLCKM7EaqetulmEkY6KjsFNzvJCfdyqe88pICdmJq21hwGltfaYmfI1Lw8jIgZwub29rSYmXgydnp7eChobG0O7/f0iDENz7ewfYL+ws1OfmZ6Z2FBKLVhrR6xzRNc6YCKWQvBLOdvdb7ypHR+1YyI66jO8OI4FAK5Wk2dPpiabJETp095HGGMgpQQz/9UdEcFaC6XU+HxUXn76fDKqVpPXAH7GcSy8ubk5QUSXyf7BlhCitLXx4aLVOiz4vn8DlodmWYavzWZvLd4sDY+ObhHRstZaemEY2kqlMhKo4cVaLeFW67AwOTVNzto7ByKkRKt1WKjXE15YKC9WKpWRMAx/eQC40xn3wVCpMeT7Pjtr4Zy7d8q+7yM1hsBQnc64D4AFAARBj4nIiVve7C4xM4SUICIXBD0GAJFfGzwAlqMiv4sCj6z/CEhEDKKHE4jQt90VME0LxMzCWQt6AJSI4KwFM4s0LVDfy1QsnmQgmECpYpZlEFLefzUpkWUZAqUYBFMsnmQAyNNayzAMu8n+wV4Uld99azYHtt7s7KteFJWHUnO+t7Ky0tVae16j0XDMTLu7n9f8QvD2fbxZ+lJPBgkHzEflIefcj/OzszVmpvX1dUf/Gl9Syq4xpnZ81I6XlqKr+KJbAhaDBuzq6uqNgMVjfwG/ATsdTDTmKc7VAAAAAElFTkSuQmCC",
-    "cb_on": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAACW0lEQVR42q2VO2gUYRDHf/Pt4x5JfCTxWaRRiGCKFAp2h40phIBCQBC0UEijooWoWJwawcpXlT4gGK8wSEBik9bWQhDUQsEHMYiJl9vcvsbiS87N3XFaZGBh99vv+838Z2dmIWOKipZKLv9pWiq5ikp2Tf7CEAEF0LErBcKfuY40v7culYdB81nJLujoqb24hdsoI2jaTZpK1mnDtzGKmCrCHHFQlhdPv64zRMEAyonTu1HvNZ4/QByCahtWkx7Xhyj8jERHeP7kOyCGUtkIKImZwPcHCIM6aaKoKpq2vwQlTZV6UMf3B0jMhIBSKhtREMbGugjzHxBnJ5rSITQwBmo1yOdtqGJAkwX81f1UKis2uprnoRQ6ghqwAA4NW8lJYp0rBWqeJ6AGANdTIN1wWJrYrgu/lmDkKNy9AZfOQxyv70vXGJh2JYSR7GZwHFhahuEhGD8DqcLHT1mnjRvTIksEVgLYthXCyEb2uwpDB+DWVSgWYHoGpqYhn1urhkxWNj4JrNbh8DA8moDRY/DlGwzugzvXYEsPzM3D1DPo77ORNllrmyUJ7NkFfb0wfhZ29MPBQejptrAHk1AotETWDqikCl1FmHkJy1W4eA5OHrdv37yF+5NWsu2rpkrPAuNIcBwrX9VKezUPC4tw8zL8WIR7j23OjIE0bSko4kgAXAWhGEWETgD0NGT3bod37+HCdftxwhA8rx1MEQKKUaRrredIpVJFmcX3BTQElDhW8jmlFihJoniebTcrT60UDfF9QZmVSqVKqez8ezhIc5Y6D4fNH1+bPWDZ7F/AHxdQNJMUbZMEAAAAAElFTkSuQmCC",
-    "cb_dis": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAABmUlEQVR42tVVsWobQRB9b/Z8xzkXSRAwJgFVqdwZNyIQtsyP+D9C8C+5SXkEghrj7qpUgQRjCCjJWcedb/elsIRzKoQRSpEHC8uw83Z23s4MMAS99wmeiNVZDgg29gKA2WyWN02WAQsAkw2aB1uet+18Pm82ffm34fT0zUuXZh/M+E5CIYmEBhEIFEmRqGPUx9C176+vP39fcxCAAdDZ2dtjJsncnE3r3z+hGDdfM6Q1Q/F8jBjiV/X97Orq0w0AJt57K8uyV2IXztn09uZb23VtSnJr/iRheVd3R8evpj3sAsC5994RAE9O/LPDEb8s6/posfgB5xKuUrIFRAi9JpMXOCyK2+Uvva6q8s4AyLlwACGXxIfI9ASNBZKQRAi5c+EAgAwAzJwIRuwIgtHMCStB1jcSO+PR17Bn/FeE1O40j74GADEGaqX4TpJAFmPgmpAhuHsQDUlJ2lJyw88iCSQFognB3QOgee9dVZV1lC6L0ZhpmnUh9Ioxbl0h9ErTrCtGY0bpsqrKel16e20O/6R97bXBYt8j4A8W0AcyP/2hkAAAAABJRU5ErkJggg==",
-    "cb_dis_on": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAACmElEQVR42q2VTWsUSRjHf0/120yPmoRhl1XceAloRnAxl8S99GUht70NCPpdgvhZFsW+iQjB/QC5+3bJjKCQWZY9JZPp6erqevYwmXGSTKIHC4p+uqj+1fNW/4ZTQyXLspDvHJO9KvNrcsZWgG6327Q2TS6DxfGozPO8OPutzC/88efDG4kJn4Buo3rFey+CnPJAUTXGKCJDkN3Su52/Xz4/mDIEMIBubz/6JWjoXhwlq85ZVPVMAKexIkIYxtiq/FyPZWt3969/ADFZtmMANUn9NI6TVWuL0nuvk+EvmKree7W2KOM4WTVJ/RTQLNsxAki3220dl+G+iPlZ1XOJa4gIzjmCIJhUUQyq/t9W4tbyPD82gI5GUYTSvAw0D2u325PA9aQOSnM0iiJADUAYRgr4y2DGGKy1XL9xnc2tTe6s38F7Py2ZP2FgFrWQiExPn71ba1lZWWF9fR3nHMOjIfK1AWaGWeSNc44oik48EFzlWFpe4v7GfZrNJvv7+/R6PYwxzJ17HigCdV3Tbrd58PsDbv56k2JUcG3pGhsbG6RpSr/f51PvE41GY2Fqzl0zVaWZNknTlE6nQ6PRYHl5mVarRb/f5+P7jwRhcColFwFVFcIw5MvnL1S2onO3w9raGggMBgM+vP9AGIaLO30e6FwlmK/hR1HE4GDAeDzm3m/3GBdj3r19RxAE5wo2TZ1zlUyBkqZVdVyGBXB16mqcxBweHrK3t4evPd57gmBhqIpQpGlVTa9ekOf5UNFXURwLqJ0wJyJQu3pm64Q2N9VGcSyKvsrzfJhlO8G3xWEmTPNicbE4BNOdvd7bo1u3774QZQn4CfDe+xKlRHX2VPVjESkQ+c97n1utH795/WwwL18/VGD50b+A/wFa/4IdEXqtTgAAAABJRU5ErkJggg==",
-    "rb_off": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAACqUlEQVR42rVVzUuUYRD/zfO8H7u2uyrksn3RGhYkUmlFUBRSty6dXjruoYPWRfAgdHraDgVSQkEvWpcWvPUPdKm06FJRELKFSnopdNtDubvuvh/7TIe2jFJRsIE5zMzzm4GZ38wDrCFKKaGUMlbxG0opgU0IOY4jV0xHZgZUS2ZAtQAr/sYb+ge8is0A0N9/tcuOxQekIU+x5hQAkKCFelh/6ZVLd0ZHb079jfk7ITEz+vr6DKtp57Adabri+55V/LqAUuk7ACAeb8b2thQsy/a92rLrL38ZGhsbC4kIv5I2EjIpdY0mJiZEV/fZJ9tisTP5qbeYn5sNPa8q/ijMth3V6fYOo7OrB5Vy+fnUu6fnent7dTZ7jQFi+bMfeem6rj5/IXM7Fk9cfPPqRTA780EIIaRhmCSl8Vu1rovFhc+8XCmH6fb9+5pbU4lbw9cfO05e5vN5lkop4bquvnR56GA8lnj48cN7np3Jy2i0iVadGBEsy6JicVGAoXekdp3oPNTzaDz3oKCUEgKAAIBoJD4YhIGcn5tmy7JJa70mDbTWsCyb5uemOQgDGY3EBxshQQAok1F2S9KaKix82ffm9Qu2LFsw8/rcIoLve/rY8dOUTO389K3gd+VyWU8A4CAoRMFILi19IzBow4xlUAOTDIJCFABvivEbEQGATDNZBaGQSLQwCLzxnQI3MAXTTFYBkFBKyVwuW6uH+llbMkW2HdHrDeTPwdh2RLclU1QP9bNcLltTSkkBQANAtVYaMQ2znm4/QL7vsRBrd0MIAd/3ON1+gEzDrFdrpZFfdeTk5CQ7jiPHcw8KR46ebN29J31yuVIOi8VFIaUkIQSI6LcyMzyvxnvTHeHh7hNGpVK+e//ejXHHcaTrunrLV+9/HYetO19bfmCx1V/AD/5zdIijHZ4OAAAAAElFTkSuQmCC",
-    "rb_hover": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAACz0lEQVR42rWVT0hUURTGv3Pv480MzPQ0/wUjRC6CnHHdQqg3+G/jogizqYXMxkWbqIXraRsklNHCzdCizCcyQgVZxjyCFi2qhZPujMCBtHnWawbGnu++00ZDzULBDtzFPdzzu5fDd74L/CWYWRQKBW13vlAoaMwscIAgy7Lktr3M5fN1uXy+DsDv/OYZ+qN416uIiBgAHk/PJpuaGq/peqhTcXAMACSJL573883Xr+U7ly70FXfX7AAyMwHA+Pi41tqWvGUY9Vd/uN/1hY9FlErLAIB4vBXtiSSOGHWe6367v7xUHBkeHvYBYAtK22CUzWbF6c6+V/UNDWemJh/h1dwL33VdsXUZEbFhGEFXd682MHgZ3xzn9ds3s13ZbDYAwETEEgASiYRMJpPB9ZGbt5uamwfv37u78ezJjJBSynA4TKFQiEKhEOm6ThsbG+LD+3dcLpf9s2aqLWY0Hjl18sTzRCIhp6ammJhZEFHwYOLpqbYTx+dn8tOYnHgojjY0kFIKzLyz6USQUmLNcXgwfSU4d/4Clj597hhK9y8ysxC2bQsAaGlpvFGpVuXcy1mOxmJ7wjbbA6UUorEYzb2c5Uq1KltaGm8AgG3bQpimqXK5XFjX9NRCcZ5d1xWapu0J2w7VNA2u64qF4jzrmp7K5XJh0zSVICKu1fQIgOZSaZmYA9qvYJkDKpWWCUBzraZHiOhgit9PCGamSMSrAViNx1uZSPC+R4oEx+OtDGA1EvFqzEzCtm2ZyWTWPd8rtCc7yDCMwPd9ENE/QATf92EYRtCe7CDP9wqZTGbdtm0pTNMMAGBlpTwai0ZVd08fVSsVllLuCd2STbVS4e6ePopFo2plpTwKAKZpBoKIAsuy5FC6f9FxnLGBi2mZ6ur11xyHlVIQQuxYSimsOQ6nunr9gYtp6TjO2FC6f9GyLElEwaGP3v8xh8O0r0M3WBz2F/AL+iqwvaXnQAsAAAAASUVORK5CYII=",
-    "rb_on": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAACmklEQVR42rWVP4jcRRTHP983c7u/3VOiEILNiaiFQqwUFAK3AQvBImKx2ESihQQFUVMIVj+2EgwkSoJiIbiYbgvhCiGFJCcEFLQyoBFPJDYSAh7R3O5v9zfzUoxniMl1l9fM8P58hjfz3hvYQbyuzQeDeJt+MIhe17ZTnG4LADEcmiaTBODDYaDfvxeAra2/b9FPJlngOwIdtO3gLx7ejy+9hfwA7g8Ub/2J6wJafKQvz1z8f8wtQIeif/JoZGX2AQpvEEKHnCDn4mQGFiClOZ4+5o/qXX74tAWxDdV/sLoW588b9z34NZ3eKvMZ4C0yw1QOzu54zqBIp4L59Bs2Lz/LwYOZ0cgFXi53ODSNRpk9K8fp9lZppgvAsRBpGmPzmti8JprGsBABp5ku6PZW2bNyXKNRZjg0ADm1iVH2519+nE74EXfADUlc34LHHoVnniopf/s9/PwrLPfB3UEZCebpCX31xU9ObZEBxjqZyDFiDCyaFgvin+tw6Dl4/RUIoQBfegE++RzWzsI9yyInJ3YjOR0DXmOAyUEcOdLlr3yREB/Gs9M0xiMPwan3C6hNZY3/gt98DzZ+h243IxOp/Y37bT/jcWMC5+qih7MPd2ESzRwOPA3u0LYFFEPZuxdbMweTcBfOPq4uejcfZRfFHMTepSniCpKT3el24MJ3pWRjLCm3qeylYut2ShlJjrjC3qWpg4xBHTQez4BzhCA8Z6oKLm3A6c8gpZspp1R0lzagqsBzJgQB5zQezxjUIbJOaYOWE1j7KpjI2Vnui7Wz8MvGncsmZwcTbZtoOQHAOlnbja7JJPmhwyep+m8zmy6QImZiNisPACXNqiow95aqt8Rs60OtnXlnm7HrrXd3hsNdGV+7NWDZ7S/gBlIkdzKudFwWAAAAAElFTkSuQmCC",
-    "rb_dis": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAACHUlEQVR42rVVwUobURQ9996ZZEYTnSYQuiu4K1iC6E7wCf2Gof/QTaGLboPbQhdF8AO66Dd0U3QC3SlZVMyuaxFNxSRmknnv3S6UEqy1EdKzu5d7Drz7zjsP+CtabIwJ7nZvei3GI0BpmspULc2mSZpNkwD43b+doT/I99QKABsbZpWF34BpUxVPAYAIp/D6zTv/8fAwO77LuStIALC+vh6Aq+8lkNeqvpTnI9hiAgAIwhKiKAYRT5x1e/D9d0dHR/aWr9OChFaLzMEBD0b4GoalrcvLC1wP+9Y5x1NzKiJ+YbEaJEkdRTFpV2K8zLa3PXZ2FIDK7UIEe3u+1nj2oVQqvzo/Py2GgysmghAxTQNQHucjLYqJrVaXV65zu3T6+dMXpKng5EQJAAPwa2tbz4Ny8H3Qv8TV1U9mFnro5rx3urT0xFeqCezYvuh02l0AzMYYBgAu8VtAZTjo67/EAIBZaDjoK6BywwWMMUwAyBhTHuZ0PB7nK72LM2XmmXzmvfe1eoPK5ejHYqSrWZaNGYD2ei6GomGLgu7z1kOetUVBUDR6PRcD0Ec5fhYwAKrVZATCWRCGOm3SGaBBGCoIZ7WajAAQG2Mky7Jcgf0oiklY/KxqwuKjKCYF9rMsy40xMn/bAPBIU+l02l3r7O5yUpd4oWK9d3r/6RXeO40XKnY5qYt1drfTaXdxExZ+7k/vv4XD3OJr7gGLeX8BvwBW+DZvFd/qYwAAAABJRU5ErkJggg==",
-    "rb_dis_on": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAAC0UlEQVR42rVVPYhcVRT+vnPuvjcT1myU3afipglOYUiqwDIo5C3YxWKxeKQRBivBRkhh+9hWMGDAAdFmIE3ShBT5aSQ7AWGbVIaxszGivh0XZnYx83PvPRZvV2SNhTCe7px7fjjf/e53gX+xsiwlz3N3Mp7nuSvLUvAfjEVR6LFTFIVubXXObG11zpyMA+A/il/gGwC89/4HF2D4hGbvGOy1+pC/GvkdiC/u3bn59GTNyYYEDJcufeRefePwMxH5WFWTEAMsxjpBBCqKEMIsxtj97eflT588+coftbG/N2RZltzZ2ZFTp1//Nk0bl2ezKQDzAIVkXWFmgEWALklSTKeTx3+Mf3l3c3Mzbm9vGwDTYzy63W48f7H9edo8dXU6ncxJCikaY6T3niEEkqSICgDz3vu00Twnkp7+5usvHxZFoYPBwAiUAmzHK1euvsUl972ZATABQO89VlZWsJatAQD2qj2MRiM4545WZCQJm/uL9+/f+gEoRfIcNQWU15xzCkQjSe891s+uY6O9gVarhVarhY32BtbPrsN7jxqGaM45hfJaTSkIAbDT6aR7+7OnonouxmAxRll+aRntdhtmhnh0KSICktjd3cXhwSFEJIooYwg/rr2SXOj1elMBYMPhvGmGzMxIkiEEZFkGVUWMESRBEjFGqCqyLEMIASRpZjRDNhzOm8dYLdQEAFdXl56TqOqBZqqKqqoQQoCIwMxgZhARhBBQVRVUFVavZCSq1dWl5wAoeV5qr9ebAPZIVQlYVFWMR2MMBgOAQJIkSJIEIDAYDDAejaGqOMolYI96vd4kz0t1/T5qxINd995/CAjNzJxzfPbTMxyMD15Im5rkQu99QLDrANDvIyrQt6Io9O7d29WbrfMvp43m297PPUlRVU4mEwyHQ+z/vo/5fP4XB83Mp42G87PpjQf3bt2sid2NC396/5s4LEy+Fi6wWPQX8CdCp6SyFCK60QAAAABJRU5ErkJggg==",
-    "sw_off": "iVBORw0KGgoAAAANSUhEUgAAACgAAAAWCAYAAACyjt6wAAAErklEQVR42tWXXWwUVRTH/+femd3tzrbb/aAFpNhuS6GVipBIJDyUB4WQoIbYLfGZxIhBQp+NLAvxRR/aoAFeiIlvbDVglCbii0SMmGiMlBYo3Q/KZ0u77W53dtqduff6wJc1gLXLA5xkksnN5Px/53/m3pxLeEREowne29sp/rHEd+6M+S1rTNkVJUIZoVsuVVFRQ8eOxXMAxBM0AQD0OLjW1lbXps2dOzwuz5sgrITCEqkkFFRZgARSjBhAuAWFyzOlme9+Op04Pjg4WHoU5ByxWCzG4vG43LX7ox0VRtU+znlrwcwjO3EHZmEajLEH3yqlFgwppYRh+BAM1aCy0g8hxKBl5g8c+eKT4/cZ/g1I0WiC9fZ2ig/27u82DN/eO2O3MHTpgjM6eoNsu0SMcQIAIQQYY3C53AAUoBZspeJcU4FAWDWvWq3V1C6FaRZ6Dvfs77rnpATuteu+tbv27Ouu8lfvHej/w7l8sZ8JKVhjUzMaIisQDAahAExls0ink8ikk+BcA+dswW4qpeA4DgDIphUtsm3Nei2fm+w5cujAfUhB7e0x7cyZuPP+no/fqar0fz144U+7//zvWiAYoje2bEN9QwSccwhx13XGGaQQSKeSOP3D95ixLOi6vmBIortNtKyiWtWyxlndtk7PT+c6jh46+E17e0yjWCzGstmsTq7agXx+svGXn3+UXsPH3nq7A8vqlqNYNKHUw0RKKRAAr2Hg+rURfHuyF6XZ2Tn/50JBbbskN2x8nfn9gaQqjb4UDAZtFo/HpUCgw+3xNA5d6heOEGzzlm1YVrcchUIBRAyMMRARiOjuO2MoFApYVrccm7dsgxDiQQHlBbGhS+eF2+NpFAh0xONxyQBAd+nbzcK0Gh29qZqamlHfEIFpmuCcPzYV5xymaaIh0oj6hghmZ2fLglRKQdM0TE5OqEI+p3SXvh0AWLSrq4IYb5mYGCPbtlkksuKJYI8CrY80QUpZtotEBCEcNjExRsR4S7Srq4LZ4+NeBbW4aBbAGKPqQHDeYkQEKSUC1UFwzss6Gx9aCSoWTSioxfb4uJfhGQ+mh8NFAt32Gj5IKdXUZBaMze9sU0qBMYbJqezT2ygE5fUaINBtPRwust7ubktJcTEUqlG6rstU6gqEEPPOJ4RAJjU876L+q2DONRkK1SglxcXe7m6LAYBdsk8YvkqqrV1Kw8NDyKRTMAzjiaBCCBiGgXQqiUw6BbfbXRYgEcFxHAQCIfJV+cku2ScAgMdiMTZrTV4WyvOur7IqdONaWo6MZGjJkhcQXrQItl2aI6yUApSC4fPh+rUR9J06CfWUdrCUQr6ybgPXND1JYnz31q1bFQc28UTiU3vtqxtvBIPhTiWlM5JJspGRDAUCIYTCi+B2u8EYB+caXG4XGGNIDl9B36mTmLEsaJpWFhgRwbKKqnllm4hEmnnRMt87/Pln/cAmzq9ePSOj0QT/6ssPB15e+1p13YuRjUQkbt28joGBv2hs9DZmZmZgl2aRy00hk0ri3K9n8du5s1AK0HVtjtD/eQDAcRxIKWXzytWybc16fTqf6zl66GB3NJrgfX27xfMxbj0PA+vzMfI/i5emvwF+z71QApIX7wAAAABJRU5ErkJggg==",
-    "sw_off_hover": "iVBORw0KGgoAAAANSUhEUgAAACgAAAAWCAYAAACyjt6wAAAE+UlEQVR42s1XXUxURxg938zdhb0LCIUFliVCosDaplBAYjB9oLZpm1SoID+1jdEHaWxiuxgerGlSYlPbJi3RxqSN5aGpTX9YtbS0Ju2LQtqKKGgFhRVjUhN3UVxAurDL7r13pg8sVI0/FGLC93Rz5975zsyZ831nCPcIt9vNa2trjdte8Rb3r8s0/6gMhYKERYTFokpTSjLV1744AcB4QE4AAN0PXE1NjXlLfUNdfFx8ORjlQUq7YRgz/8hFICRIzjlANAwhLwUmAz9/1bK/9fDhw5F7gbwDoJSSEZE40n68Li3N9i5nyuPDwz4MXfJgZGQEisJnvgMghVgwRsMwYLOlIjfPCYcjE4bQB27cuPledcW61lkMdwOk6IDxy29/7EtOTmno7+9D+08/6P3n/6JgMEhc4QQAuqaDcQ5VVQFISCHvwcM8NpJIxsTEypUrc2TFho1KfkEBRv3+/etfeHqnlJJHQUolSisjIqP9WMc+my2t4btvD+k/th1hmqYrpaVrUVJSggxHJgDA5/Oit6cH586dhclkgqIoEAvbTRJCwDM4gMHBAbG+/GXx2uatDe3HOkBEO2fppqamE8qePc/obe3HN9odjiOt33+jfX3oSyUrK5t2vOlCUVEROOeInr+5596eHhw48CkCk5OIjYlZKEgwxgAAY6OjsqZuk77p1c2mYa+3urJi3dGmphMKLyvLRlVVlTkzO6fN4/E81nLwM7LbM9jbu99BYWEhAoEAwuEwdF2HpmkIh8PQNA0rc3LgdDpxuvsUwpEIeDTR/w0pZxSnqipdvNBPOTl5lG7PKC4ufOJgKDRo8M7OTrn9rd2vJCYmbWv54nPD5/Xy3VFw42NjUBQFjDEQEYgIjDEwxhCcmsLy7Gw4Mhzo7DgOxWQG5MLlTUTQNY38fr/x7HPPJ5ti4z1vvL61jwFAnGqtHB72yf6+87K0dC0Ki4owcesWFJPpvhMqJhMmxsdRvHo1CguLEZyamqNrISGEQExsLK5cuSy9vmsyTrVWAgBrbnZbmMJXDQ15KBQMspKSEnDO51XqZPRMFhcXQwgBokXVcDDGEA5PsyGPhxjnq5qb3RZmNodUAtJvjoyAc04OR+a8kxERhBDIcDhm1CwlFhtSSvL7b4KAdLM5pDIs8WCRiCUogeu21FQYhiG93mtgjM2p62EKZIzB5/VC13WwRVI8W8BTUmyQwPVIxBJkjY21IaEbg7m5TmlRVXHmzBkYhjGv5kDRttXb2zvvRT1UKDGxItfplMIwBhsba0MMACaDU212ewY9mV9AXV0nce7sWSxLTISuafedTNc0LEtKinaVXqhW64KL9ZxApqexYkUOOTIyaTI41QYAvKmpiUVCE5eSktM3paXZk0/++bvo7++jvDwnlmdlIRQKze2MlBJCCEgpkZSUhIsXL6D5k49hCLkoemdrrKZpYlv9dh4XH3/l8sDpHWvWrJEMKGMulyscmPhnV35+ASqrqo2rV/+WH324F93d3bBarUhISICqqlBVFQkJCbBarTjV1YUP9r6PwOQkTIqyYHpnm8DY6Kgsr9hg5Bc8hcDExC6XyxUGyhjd7gHbj3XsS7M7bjcL7BGaBQghEJ6ehgRmzYJyw+fdX/FS2X9mYanbrSVvWJW7ViXcbjevrljXWlNT07alvqEuJcVWnpKa+sgs/9j42B2Wn4iMB95Jltql6V93cNEsydtEYgAAAABJRU5ErkJggg==",
-    "sw_on": "iVBORw0KGgoAAAANSUhEUgAAACgAAAAWCAYAAACyjt6wAAADzklEQVR42tWXTWhdRRTHf2dm7kteeElqVIxiiVGJtEIp6UeSmjaRrBWKpkXqogtXRbFKoQjFoHQrrSsRXeqiRsmim25Ck7Zp0ighCLZU0tZStAGxTfJe8/HuzBwXL/2wJGjyEJo/3MUwM/f85sz/zpwrLCHt7rbS2xsebN+4MV075RIt+FQoQzmX6Dqfyvr1tdMPx3iwfVeyHNx3GzdmXs49s9eKec2rvqTo00EVRMoCBFWHAHLTiVwOGk/+UvjjxJ6LF4tLQf4jmNJjhE/i+NauvZXOflxh7EZFSaPiNSKArgJJELDmLh8KJMaQiIEYWYjh4rwPn27+qf/EXYaHAUW7u4309obxbV3Hci45GFSZC8GDSinCajKnICWwWLiDhoAkrtSTehVr1OZyWmmssygF749v/rH/g8VMRkDlwW0d29Z1rD5TefDP4oJX1Igsvn2VEmOIaYoWU2p2tlKzs43KFxsBmJ+4xszZYfJnR9DERZtk4hMucZPF+ePN9yGDnO7ocK8ODvrxlq43cib5fjb4NIKTJfy5UrgwN497rJaGo0eofmX7kuPyQ6NcP3IUf3tKXVXWZzFJIaZvbr7Q/8Ppjg5nn9u/n69+z2bSrPZZkbpijGLKzBwiqPe4mmqe/+Izcs2b0BBB4z0fEiMoVDQ8S65lC9P9g+Jn58U5Jz7qlg+zTV+efL09CMDPrV37akzyze00DUbEUq6MId6Z5YWvP6d6ezPqPeLc0i5d7MuPjnHlnfeRqmxYZ52dicW3N430f2sANMhuVVQQLZdNjCHmC9TsaivBhbAsHIA4h4ZA9fZmana1oYWCYoxqkN0A5nxrd1ZhQ1GjIJiysyeChkBtZ/uKp9Z2thNDMEWiKGw439qdNTbcqgLqveqSB/fKj2FFkoSKxoZ7wP9lUQAVjQ1IkogPEaDehltV5Wfsf5YJtm4WmHSlVZTvQRE0TVm4dv3+F/vvaQdg4dp1NE3VlW6dyWDrZs2Okd45gUsZMYoSKX+PEWuZHji34qnTA+cw1sYMRgUu7RjpnTMAYrVPBNHFm6Usvhgx1TlmzgyTHx1DrEW9X36894i15EfHmDkzjORyQowiVvsAbE9Pj2m+cPNyvsK/VWXd48UYo5RdsZSMPzM4RK5lK5mnnlz2oBZnmb30K78d/IjoQ6xKElsI/kr2r+Tduvf2qekcGDBNE6cWED1sRbAiQcv1oiomSfBTM1w9cIj80ChiDWItYkzpsRaxhvzQKFcPHMJPTaurSIItlS6HmyZOLXQODJhHv1hYE+XWWihY10bJ/yj+NP0NtilyyFLjdgMAAAAASUVORK5CYII=",
-    "sw_on_hover": "iVBORw0KGgoAAAANSUhEUgAAACgAAAAWCAYAAACyjt6wAAAD00lEQVR42tWXT2xUVRTGf+fc96btTCelpZq6MCEpRikJ6KKhVGCgSxIXRAsxGFeyMBoCC2Vno0s3EDduXBldQDUs3LBqKa3tEBZaTAvENiFxIYmlHZzOtJ337j0uhhqCJQGmJvAlb3Hz7p/vft/3Ts4TNsCFwUF3dHjYPzju+eNe21KlahWfCg0g5yJrz2Vl9uW2ew+f8eB4HfIochd6ejJdTR3HItxbPoRXgZdSC8gGa54EBhaJAvzpVG+l+J/urC2ePzo7W9uIpDy0WAXCyK79x5qdfNYk2mNAYgFv1ggvRF39NDMMiFSJRcAH1izMrnr7YuD6+Pl1Dg8TFBscVBke9pdf33c2q+6UN2PN+9RARETsaZUTQYB0uYJ5j8RRXYwkMXHOotacNauLFKgGf+7grxOnbXDQyfBwAEwetHVkV//ZFzLNp+7W1lIDFal78fSqKSFJCLWErYV+thbeJPdKNwCV3+e5O/Yzi2OTEEfBZeLQ4eLor9rquYHrk6fXOclooRAdGhtLR3b1v52PMj9U0jQxIWo0a6KKX1khbt9Cz5ef07Fv74bzFiemmP10iNpSyaKWljQrEpfT5J2B65M/jhYKkQwxpHu2X41bssszzU67V70PjSqHCJamRK2t7P7mK/I7X8N8qKdc7t/bDBDEKeWZm0x/cJKkXA7ZpiZdSf38SrV159W5PYkAjOzuP97mMt/9nSZeRBwNQlRJlyu88e3XtPf1Ykn6b/b+81Xff7dUvMYv73+I5rK+TZ0r+dp7A9OT3yuABDliYAq2KeTKZToP7a+TS/0jyQFIHGGpp72vl85D+/HlZcM5kyBHAHSyr68FYUdiQaxRawFUCKmnc+DAk13XoHPgAOa91iwIwo7Jvr4WrZR8VqDL1+uTNEwwGJqJyXZvq++m8liXQiDbvQ2JY/EhINBVKfls44r9z9DcFlc1uOPqBdU2xeJaQnX+dn23YI+lOgbV+dtYkphTxeBObouran+xuIJxIxY1MQubYnHkWBi58mSBEVgYuYI4FzKihnGjv1hcUQBTuyggYRMyaCEQ5fMsjI6zVLyGRA5L0kfPT1IkciwVr7EwOo7Ltwrei6ldBHBDDGlXfuFWcKvvNju3NQ0hiIg0Xm6Eu6MTtO/tpanrxXqhXjfIDEKo1+3IUZ65yW8ffULwacjGsVtO/fxqNf/x9sXjpgcLl/Xw3KU1I5yJRBHEW6NZNEPjmKRUYvrESRYnphCniHOIav1xDnHK4sQU0ydOUiuVzGUy3gFGOHN47tLawcJlffabheei3XoeGtbno+V/Fn+a/gEP+Wc6iPfj8AAAAABJRU5ErkJggg==",
+    "cb_off": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAABvElEQVR42u2VsWsUQRTGv/dmdtchp5IQ0opi419gJVuIeBErk9PyEFJshBRCGqthKi3SpfCKgFwpUSvRExG80r/gGlFsjyMBvbDZvdl5Fh54jXJ3nJ2/Zqr3Y5iP9w0BgLWWnXMBANJm84zx52JMQa6/l912+3TSQYBlwIXrd+5fMsnZxyFU6xAxAtDfZAQIiHJm9TYvfjz68OrZF8AyAUI372UXYk4+ichqFaoDggwAIPxBxuNTQKuK1RYRDcpQXH33vPVNAyQqbO+R4vOnfnj5/eHBV8zAjcbWExPVeirwHkCb1Gg8NEMURxJCu/OyldXrO0mer1TTyIw5Up3OflHfyFrE3KwhWdHHOIkj0hEU9WEt5x9RdbvOTyNMUwtYy+j1+wCiYzmJWceJ/HoQ0RgnPRPOBYhoANBxIvw7NhLMy8QsY8H8Fy5SKEJzWyZm2ZcFjaP3sHb2G1vLIPIA4MuC9DKWyqEUIwRZg3PB1HeiNLWYdvXg9j02sjUwjZaxVBIA3Gpsv9BRcjsfDa/MUQ4XTVTr+VHx+s3h000NCFWc7SoJ1xJlPq/ffTBzfYmEQcVhFxD6FwW72C/gJ+2L3QyY2uCzAAAAAElFTkSuQmCC",
+    "cb_hover": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAABuUlEQVR42u2VMWtTURiGn/fcm9x77ZBQSx1FcfEXFEdHxbGDBVGkDpYa0LHT6Z3q0EGJUgeLKIWKdBQdO/sL6qR1tLRBh5jcJPd+DrGSQWNSMvpM5wzfw4H3nPcIwHtzaaoCwL+wuHGGMkcM5zRMf6WT3lZ70KHjxdKmnY+rrBU5V6wgwdBQoTA5Wi7gffsbKxuL+uS9OZmZ7r/mbJDwwXJm8i7PDQ4dUBR/djkHBSCYCUrcUcBh3mLu0XW+hJKstm3rJVFpN7nw5KY+Mwb3XtnDuMJeF9YlzevBG0vygkbe4+XTG7pbe2fRdEI+iqzRIqhfVba8Zc+CkFuBYzpsQjk2Ss5x4L05EvL0snqjCP2u4b25huMAo9SEsosyDMBEeJz0OKSpChMhQJRh7ndo1hefhMFZx4T5L5yg0PSPtzuEwVmXRf2NjJ73NvaJ+4VADyCLUDgFnVx0i5zZNFVRm7OS3x3tSjZaBPVUveUtmw1CulPQEUBt23aiU1xrf+fiCcrhXFxhL/vB2/qC5idfX6ur6HGq/aVNuxRXWZNjgYLEDOkvMZmBfhUssNM6YmVjUfvVj+Y06S/gJ8no3CT41A7hAAAAAElFTkSuQmCC",
+    "cb_on": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAADO0lEQVR42q2VS2hdVRSGv7X3Offc3JOHqYmkg1JFUQuloANBglBEKA1OalXqs3VgBQUl1FGoeVgNLRocSB0ULCrSQTE1FhV8CzGDpnYiIiXQ6EQTUBuS3nNzz2Pv5eAmNjGJVPDfLNZmb/j517/2YgvAwICaoSHxAM+e1uaolRIL/DtaIV0ge+thqa7kkOXNwXf05uYWXvaebu9oAkCRdckEBTCWRWOYqF6h/8QBuTQwoEZUVXpPcRMRE1GFrrTGf0JUgbTGLCndbzzKz0ZE1FmGo5iuZJ7U56jPUbeUV4b7O3st0lyLtNBknjSK6XKWYRFROfSZxvkcUyZgs88B2aDMf6DcDK6AbBG1IfiCmbCdW02YUEYJ4RqIVAGPGDj3wZtMn/+SIFzyWgnDhHKQFg2DrwXeF8TXhXxzsp/J0SOYoMQzb/9JU0szRe5JC6NmjQjvUO+W1KwgK3Li9pDzYyeYHD0CwF0PvERUacI7MNKgMmu7ZoliixhBVUEaZJX2kB+/OsO3J58D4J7HX2fnU4dxxWqzrhIq2BDOjY5w9tgjFPkiQUko0oymtpBfLnzH58f3413Bnfe/yN37DlG9nAN2laAAwKvHGkOaJEyc6sO7jCKr09P7Hi0dLcxM/cTHIw+R16vc1v0Y9z79GotXCowJ1vhsoFG/OogqMbtfeJ9y8yamvx/jo6N7mZm6wNmje6jNz7Jl+33s7n2XrO4aymTtw5De07rJOS6akE6XOW1qs/LbxR/48JUekrlfMUEZX9Tp2HoH+4bHCUoVXK6IMctWqQkRn/O7tdy+qikiltpcTtctO3hw6Auu37IdX9Rp7byRPYc/ISzHq8nWQRAFSM2t8CAIqVcdnVu3sbf/aybPvMq2nQdou2Ez9arDWLvxXAfIhqOn3mNDQ6kMeQZFqohZZ5gaJV8dvZFdkiiMRzHiIUNRVVTEqMu91hZyLVKnIqKq6PL98vKQRTGiMD6ySxKjqmIdfWnCbNxGZELEhogJEVsyEkSh2JKVVedL2YRI3EaUJsxaR5+qioVBc+x5ubyjZ3AsMHSo0uodmXoSddTUrxNKop5EhD/U8WlS5YnjT8o0DDZM+T+/gL8AGq+3sWHQ+KQAAAAASUVORK5CYII=",
+    "cb_dis": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAABgklEQVR42u2VsWpUQRSGv3PmzpjbKEhIsyFLwqpsb4zdbQ1YprexyCv4BFrkASxs7C0FbbeMa78Yl4Rd2CYEizSrc+/MSWGiaQJ3w9r5VcPA/3FgOP8Iv1EgA3S71Yr380AL6rqMk8ng53WHXB02HjzeKoJ7jdkuWIkhyA0mAwQDmSPyqYnp1fT712NABZDuo52uL+TQsNWc8zsRztpMaMaqqr4U5KxubGfy7XBSAOY0H5gU9+qYe9Oj4QkLsPHwyRsfdOQ0HQB7sr7+tAx30w8z3p+Mhvu93rM7nc48tZHNZqUbjz//2uxvvxXhRTx394sQ6gDqVe0U0E5nngaDQdNGWFUV4zGqaqdm4kOog6o6A7AsxdVLL0i+zKLqTP9cC8ZtuZZVlsx/4TKFduPmttjBv1nNOQmAqDW3nFgvs+ScpIjRx7CS6pxlDcizWemrqqLt6gFNzrImQh2jjwKw1d/+IK54XsfUnx59WbQcNn1wI0vNx+PRcG/p9fVPCnapX8AF8Z7E4eZsTIEAAAAASUVORK5CYII=",
+    "cb_dis_on": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAACk0lEQVR42q2VTW9TRxSGn3PmXl+nCYkxiT9SZFG16qJSu2lXpRIrfkb/CIsuuuD3dMUmK0TTFWxAQqhqoaIBfxFjohj73jszp4skioNjSKS+0kijmTPPnDlzzoxwJAUiwDe3bq2RZxUuoiwvnt6/fzjPkJPOV9//+GUm1V8h3jRjxQABOY9jYAKIMAXdzW32y1+P/vgbUAHk2x9++iJauuuSpBWC5zJyLiF431Mpbz55+PsLBSxEd1eTtFWWRW6XVFkWuSZpK0R3FzD57vbtVT8q/xSRtpnBkmN+qBgCiKCqJiKYWTepp19rMY5VIL0o6ES1+harq1eYcyItxrGq6pxdmCJCDIFafYtmu0Oj3UHVcQJQ50yXrDyHJQTv2bi6Sf1aE+9L3r0dEmNA5uwXgDFGYvQLngXvubJeY7OxDQj7wx77b3qIyFEiLQIFM6NW36K1fYPjQCMixOBZWV1jq3kdVcfb0YDxaIBL0oWTJKfJaqgqV+sNKpUMgGF/j+A9WXWFZqtDkqQcjPfZH3ZR58AWw6+n/gkxRob9PfJ8xvpGnUa7Q1ZdodHukGZVJofvGPT3UNWl95bMF5SIcHgwpiwKWp/fYG1tnWr1M1ySMH1/SL/78pOJsLCVSxLyfEr31XNmsylpWqHMc/qv/yHGiIh+FJjEEM6YmBnqHEWe0331gvq1JgfjEWVZLo3bXPWIVmo6A8ozd2+GqiN6z6D7L3k+PYrbcpgBZaWmM328szPB7IG6VMysOJ40MEPE1DkTETsdP9vMrFCXCmYPHu/sTBQQp+FO9GUvTSuZXFJpWsmiL3tOwx1AHKCD1y9HG9vbv6m5TbB1MwqDCfD+vHY8NxHhjRn3cvKfnz3afX7ywP6vX8B/vBRs0R2Ihs0AAAAASUVORK5CYII=",
+    "rb_off": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAAClklEQVR42rVVP0gbYRx9vy93egnRIqJiB4dO0kqXLG21FYSaIBqw4SIEwUbKpwhil4Db4exScPKj2LoIJrSCOKidbGuLg4vY4tTBoaJFijYk0Vzu10FPolTMkL7p/rzv3bsf73sfcAWWZYmrz8LhRFU4nKgqhUvFN6ZpelKpVAEAuvtGOxnOc4AeMTu3AYBI/AT4C0G8XZqfWr265pKg+6Lz2UCzXlE9Y3h9D3OZ9DE7zkcGts/JLSTEE8Pnr85lM1/zp8eDq+9nd4pFybU+MTHhBCMvHldW+j+w42RsJ/8y480k12Znc8V/0T4wYPiyvqgm9FckhO/kJP105d3rT64GnV9wqG/0TqWmbTlOYec0l+teWVB7rvODg7sEAPX139l1EuyVjRWGsSSEp/nEtu8vz0/9sCyLNPfLggtzDovcb/tP6PPCm18BKfVNpezi+bhjCkiprSi112bGQzV69Y7gwhyABxeMHnO4IxIf51BE9gNAQEodN8DlhCKyPxIf5x5zuAMABADYREO5bPqoqRbzzEybStk3CW4qZTMzNdViPpdNH9lEQ64gAdTqFAprSql8NJoSABg3g6PRlFBK5Z1CYQ2gVgAkwoMJP4EbmM6icXDwjVAiXC4TtgncEB5M+AXKDLE4M5lm0D4xWs6icY9LXexyidHCoP3Fmcn0+bx4XXg87VJKPZk0natb8hpQMmk6UkpdeDztAK8DYAEAGvO04fXf2j1EHxFxQEqthNhoRMS7h+gzvP5bGvN0cWNQV3Rkoyc2dthmxuuKcvYvp+RmsM2M1/XExg67oiMbAMiyLHHhxCFPTCexVaNVLQd7ZfeKun7rbSqVD/bKxgrNWBIkjDx5Ypfapqzl8F/qq5wFi3IfAX8BFpZ/qOWEuC4AAAAASUVORK5CYII=",
+    "rb_hover": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAACf0lEQVR42rWVP2iTURTFf/clLVUTtZUqdejgZLU4ZVFRUVAcBKdULArW4YtDlUDpJoTOLi0u5htUKPgnWSw4iCKiolLIJNV2cnCwVKm1NmppknccPqJtkbZDPdP7c+5598K598Ey5HJyy8/6HyjZ/0DJtXBt8SZdUKzYZTWAbFEnMC7Ic0CenQDm+GSO14jbg2l7vDxmiWD9Ishr96Zt3NzYzP7yNN99lRc4xgDwdLo4hxPb2Pxzhjc/prkYZmxisagB5CQ3YOYvDetQIskT7/lZWyC79ReFgR6bX1LmLTV920BXrJFB59hYnuP4jfP2sq5h0QJdvsuupgRva1Umyp85FWZssp75ntbo4fdfUD2TIK+2xHYexuLsni+z7/pZPuSEOQAJzLjjPfMzHzkZZmwyKKkBZMUuqw0cterAUatGYrKgpIYwY5MzHznpPfNm3JEWlZEt6NjVp1LvsM4BRGIro87pHda5q0+lbEHHAByAr5GZ+8rsQgf3JVmYorqaYJiiKskWOrg/95VZXyMTCUqGcdBXeR6mrFIs4sDEqjAVi7gwZRVf5TnGQSRz/SMkJHagyBrvWpd6cyX84YoxiR39IyQc6wx37TRlM6YwOgH2fkFrDf7DNTrNmLp2mrLDTIhXLs6RoKSGdBoPWkPZsnQaH5TU4OIcQbzCLGpuFyOfbGFL4zhnzExBifjqtiFuZmoc50yyhS0uRp5620myK/c02jei6Z4htf712b8yjYwN0DOk1r4RTV+5p1FJlpOcAzADiW7naGpu51GQV1uYsgqY0gXFcs8Uzz1TPF1QDExhyipBXm3N7TxyjiaJbrNF02Zdh8N/GV/rOWBZ7y/gN+8ZiRo1dr+EAAAAAElFTkSuQmCC",
+    "rb_on": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAADX0lEQVR42q2VT2jcRRTHP+/N7G+3yaYklVpZPLREbPVkNYjB+uek9NIeNJUUV3orKMWjLQrbPeXiRSSCB6EYaCE9CRWxoCZW8SLpSYsFrSKxSCENSXaT3d9v3vOwm7SNHjz0zWlm3vvOY97nzcA2azRct6+dvuQjpy/5yP/xlbsnE7MeLh6TBPD2RT8scAznyWTsAQjK3wgLDrMfTMgX22PuEdzcODnjjw8O8FEo8QICqQDru2uAEAGHlDPfavPmx3X5+W5RAWi4a1PE3prxF7MBPguRnZ0WCQxUBbfewaJOb1AeJKSClW6bo9N1mdvUkC2xC/5oqcSPIgwVXQoRoruBOxoDAqTC+rqKO0XMiO6s5jlj05NyveGuunm56pyLWV9MiW5GzJTyYKDbXmOjtUI2oJR2KG6GKLHoUsSMIXXObRZIAE5d8JcqVb7cWCWJEtyMbIeytPgr359/l8VrV3BL7BkdY/y1JrUDT9FpWS9TI1WGCBtrvPzhpFyO/ZrUAUdwdyOWhaW/fmP2vedoLd/couDGwuf8+dMcrza+pvbY0+TrCSR4r0zUgcvq7oJwMBUIgro7sSRc+fQdWss3CaUyIgIihJhRdFp888kp3BxEALQfe9DdRc+cZxhntyXATEIMrC2tsXjtW0SEVHRxd3AnFTmIcOvGArcX/yBmCp7EEuDsPnOe4fgv0gXcDPeE8x/m4BhmRT/Be02njrOMcEsDoOopN6q7dvLgvjFwJ4TSHec+1SO1A4zU9lF0HURcAyDcmjrOsoqI41wNEccxADPn0OtTxGyAVHS3BC3lADz/xvvELOBmgFo/9qqIbDX3DCA4IqrkG05t/0FeaXxFbf+zhFIFjRm79z7B0TOXeOSZw3TbhmjosdHDbwZAGu7KWVjaz3flKuOdVh/s1GPREty++TtuieGHRilVuMOgU5QHiZ01ftj1C4c4CwrQbIqZcKLoshozohuFqNJdN1LujNT28sDDo7hDp5Xuab2iy6oJJ5pNMQBtiljDXacn5Xq+zhFgpTxAdCMhJEes6CTPO8ndzRBJbqTyABFYydc5stnHTRHrZShiE7Mepusy124zbgXzlSqhUtVQqqAhCxKyIKWKaqWqoVIlWMF8u834dF3mJmY9NKWX4X1/YLnfX8A/oZjURDlCH/0AAAAASUVORK5CYII=",
+    "rb_dis": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAACIklEQVR42rVVTWsTURQ9981kMKG1UkhaXRiThkySBlucMpCUWCioG7djNl2Im279B/0LbrsRtzFbN+oqCpEWngtpNRGxxoXSSIuVksh8XReZlLQFk0V6Vm/mnnvmvnfu3Aechzj7QteLk7penByFS6cfLQWoegBwY968q4AeMrjIPq4BAAn8IFDdAz/7trv96mzOaUHLUlCtevG0kVFC6lNV1QquY/8B8xsAOwErD6Lbaki77Lr2O89xH7U+y0Y/d1BQAPAT2VsloWivwdyBx4/dbvh5q1X7O7iHeHzlkhruPoBCT0AU8T37zt6n92/7GhQsODVvJEHaB5/9huu597835M9+5SvtNgFALRbjfiXXM8ZVVVFfCBIZsH3zy678GhS4IQBQMmtuzeULB7OpxSgAGIYROn/GvWMKYphNLUbn8oWDZNbc6nE3eiYlc+ZqeqHEiezS2oDYf9HnJLJLa+mFEidz5uqJ7Qyse459NB3hCgCSUrrDBAMOTUe44jn2EQPrfUEiYJnZr0kpHcuyRO8bQ8GWZQkppcPs1whYBkBC14sTAM+Aeq3RDgwYBSdcwg7AM7penBAYM0SzWT8GaB+MPADEYjEeNfmEy8gDtN9s1o8JABI5syJA966E3eiAIcOEKXBb/d1Vf/ngl3sft8siiGwqIW3qsENlAGwYhjpC26gA+LBDZSWkTRGwGYTG29hj//UuZDhcyPga24DFuK+Af2SEMFu0y6CTAAAAAElFTkSuQmCC",
+    "rb_dis_on": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAADDElEQVR42q2VzWtdVRTF19rn3PdiNKGpDaGiEwW1lYe21kHgSYuCIoU6us4KHftPhPwTjgudmZGDIgqVPAw4aG0NxbbpQBxISam1JbG8j3vOXg7uvclLteCge3Q/zl5n7X1/dx/g32FPP+j1+gu9Xn/h/6zlgbuyDFhbywBw7NRHnxn0haSTkpYAgOR9ktcd/Pr2tR++fTrngGBZlmFtbS0ff69/nEXnK6OdBgG5IHm9mAYaAQEuH6iafHnrl41bbe6U4IoBq/7Wu6fPxMK+odl8Tik3rji1sSQJAEKMQe47qfLPtzYH660G24u3P/j4zSC/BnDO3ROJuF+EAwLA/Q5JSGYWAe1m2qk7V6/cBVbMWofM6SLNDohJgnuGWYCFAHdvyidIRHdPNJtjThdrY00p77z/4ScWut+lVGWSoRZzFEUXh48soTszC4IYj0d49HAbo9EQZgGAICnHWATP409//fnH761ODudBCqBaZ0XRxdFXX8fc/AJiLBBixIsvzeOV197AzAuzkHLjhwIpKZxvOSKgE3InCQMJyXH4yBKKTgcpVZAEScg5wczw8uLRRkwgYXInoBMAaL3+2UMgFxs0KHeEUKA7Mwu5g9xnlyTcHd3uDIqig+aDU3KAXOz1zx6y/6AfJEESz45nv7ebG5cfQ3rQOBFpyKnCeDQCaa2LPVbMDFU1RlWNW1GRBkgPbm5cfmwABPAGzSTBW/QePdyGe0YIYX93C5CAv/68D3eh7jecZgJ4A4BqdpgvQSIg1o0OGI2GuPfHbxgOnwCNy/F4iO17v+PJ3zs1NhIAERLJfKnxUgN57OT6RohxOac8BXYNcdHpgCCqagJ3n2IQKcQQc0o/3b5+pj81flZdIV6Q+66ZRQlpbxiQqCYTTCbjvbJbMTOLct9ViBeAVW8EVx1YsTtXr9xNlZ8DtBNiiJKyanqdpEgKgEueJeUQQwS0kyo/1/7HwKrvOSzLMmxtDtaVqmVJgxiLEIsimAVjE2bBYlGEGIsgaaBULW9tDtbLsgytw+c+YPG8j4B/AE0MuGAQaYnyAAAAAElFTkSuQmCC",
+    "sw_off": "iVBORw0KGgoAAAANSUhEUgAAACgAAAAWCAYAAACyjt6wAAAEkklEQVR42tWXT2wUdRTHv+/3m9nZf93Z3bb8LRIoWMUFhaAQKwkcWsQ0IbFOPOlNTDx4Ew+ePQgnPZiIx55wLcHgP2iMIYhAKGKhVBopJFaUdJfdznZnZ5eZ3zwP7ULB1ZB2TeQlM5lMXn7v83vv933zhtDALMuS2WxWzXtF23utFJpoZ09kiwD4X2LOBv4nuE09PbHH0l19Qtf2EtNGBi9p5L9AYwJNMfHlwPO/+K0w/uWloSGnESQ1gut9ed+rkWjsfSm1znKpCLuYh1spA+B7W16g0dw9Eo3DTLUhnkhBKX/CrTjvnThy6PCDkPQg3EvWWx9E4i3787d+x8T4iLKLU1C+T3XfWUBuAiJYahqbqSXo7Hpati3rgFueOfB19uN350PSfLgXrTcPxGLmO+Ojw/6NXy8JMAs9ZAAgKOUDAKSUICIEQbD4OjND+R5AFKxZvynoymzVHMc++G32k/11JnmvrG/0xxOpD8evDHvXfvlJC4UMIXUdrluBUj5isTj0UAhupYJarQpd18HMi4aUUoMQknK3JonB/vKOzh2r1m4YPTY4cMWyLEkAU0/Pa9FwW/pqyb69cvj0cdY0XQBAtepiw8bN2N69C0uXrQAJgdu5KQyfO4WL589AD4Wapmoigu97wdbu3ZQwW29W84UnhoYGKhpArCX39ekho2Pi6ogCsyQh4DoOevbsRW9fPzgI4HkeAIZppvD4kxmsXrMOR7MDCIWMpmRyruZi4uqIem7Hng4/Ge0D6LCYTbPRXy5Ns13MsR4y4FYcPLVpM3r7+uFWnLtlVkqhWnVRLtl4YedubHt+J9yKAyFEU86j1HTYxRyXS9MspdEPAMKyLCmEzNjTOVK+J2aVQ9jWvQscBGBmCCFARCCiu8+1mott3TthhCNNEUy9zMr3hD2dIyFkxrIsKSZtmCC0VZwZACClFFoSJpYuWwHP80D0995MQsD3PKTTbUi3tsP3G/stKJNgqjgzAKFt0obZsDYkBISgh9qxEAJg/GcmVpmwwchHYy0AwFJKlEs28rkpaJrWUACz50WDPV1EsZCHpmtNEwqBOBprARj5VSZskc1mVRCoUTPZzlLTAwDwlY/hcz9Am+t1zMF9cIFSiESi+Gn4DCpOGULIJomYITU9MJPtHARqNJvNKgEAStUG44kkmal28u7cQTQaw8XzP+L0ySEkzBR03bi7iKbrMFNp/HzhLE59fxzhSLQpIpkTCMxUO8UTSVKqNggAEmBas/KzG8IIvR5rSZh/TE6wEIKElBi7fBH2dAHJdCvC4QgAoFi4jZPffYOvjh4GEZrSYuqAAQdBZku30PXQzTuF0tvXr4/4NP9T12KmPx8fPe9dG7ugGeEogQhuxYFhhJFubYcQAsVCHhWnjHAkCiJa9Nmrq79WdXndhi1+V+ZZfcYuvHLiyKeDlmVJOTY2xpZlyWODA1dWr8/Elq9cu4MZqpD/E4FSFA5HQEQol2fgODMgIWAYkfsCLPQCAOV7CDgIOrueCboyW3XHsQ8eHzz0UT1xDz9u1VdkXuRUuIBx65EYWB+Jkf//+NP0F7JymOtKS5m4AAAAAElFTkSuQmCC",
+    "sw_off_hover": "iVBORw0KGgoAAAANSUhEUgAAACgAAAAWCAYAAACyjt6wAAAE9UlEQVR42tVXW2xUVRRd+5w7c+dRaOi0lJYOlLYG0gIRNZTQYkADlVAeydAh8ogPEg0+YkoREtEQI5jwaPCZ+OGHDxCdsYpYosgHMYiIFFptQcS2lrZQ2ukALZ25cztz7/aDTlObapDOh+zkJCcnJ2evu9deK/sSRgifzye9Xq8x5IjKt1WOQy8SE2OBva9WXAfA/5LzVuLhB2U+n/R7vcbaigrnvfcUlqqqfbkQYgYzj2eYlAh8BMFE1GWaZr2ua1/V/XGqel9lZSie+x8Bxi+8tvfDVSmu1B2KYsntuNKG1pYmBLu7AObEVJAIrtTxmJSdi4xMN2KxaNO1YPfWV8of+2w4SBpe4p3vHNjpSkvffL6hFt9VVxktfzZC1yMEZsJQTkaPkVXVztlT8rCo1CPzp89CMNC5a8tzj24ZSjcNBff62/t2paVNePFQ1f7Y0W8OCmYWdrsDRAKGEQMASClBRDBNc9QgTdOErkdARObCxSvMZZ41SiBwdfdLz6/dHMck45vtb3zkSc+Y+Oahz/dFq7/8VHE6k4RVtUELhxCLReFwJMFitUALhRDRI1AUC5h5VAsArFYrpFSovq6GmDl2/+ziebOLHm7YsH71OZ/PJwnMVLFpj8Odn3ehraV54rt7t7Oq2gQRQdPCyJ8xC3OKFiB9QiZICAQDXag5dRy1p0/CYrUmiO5bnabrEfPZ8pfJnZ1zue1847TKPZvCAkTsmpxRarc7s44crjKZWQgpoYXDWPjIcjzxdDmm5c9E0phkOJ1JyMmbitWPb8AK7zpEo/2Dj48mmBlEBGYWRw5XmXa7M8s1OaMURCwAwOFwejqutHFLcyPb7Q5ooT4UzJyFRaUeaOEQNC0Mw4jBMAxEIhr6entQPL8EhXPnQwuHIIRISD+qqg0tzY3ccaWNHQ6nBwBEWZlPSimnt7Y0ka5HxK2KEAqLFoBNE8wMIQSICEQ0uNd1DYVF86Ha7AkRDAAIIaDrEdHa0kRSyullZT4psrLakkFIDQY6AWYyDANjxiYjfUImotHoiBSSEIhFo0hJSUWKKw2xWDQhVA/QTcFAJ0BIzcpqSx6RGxICQtBtNbcQInHmOFJV29vdPWB0u9LSASKWUqKvtwfdgS4oijJoB8ObWioKem5cx/Vr3VAsI9+7Q0WzKy0dYHS3t7t7hN/vNQzDaJiUncuqajOZGYYRQ82pH6BY4l5n/g2caRiw2x04W3MS4VAfhJAJATcgFHNSdi4bhtHg93sNAQDhcKgqI9NN2Tl5pGlhOJxJqD39I058fxRjk8fBYlEHH1EsFiSPS0HdmZ9w/NgR2OyOhIhkQCDIzsmjjEw3hcOhKgAQYKbgpY5qTQu1lyzxCCIyTdOEVbXhoP9j+Pe/j86rl2EOKDoY6MLXXxzAJx+8ByIkRBwDHggiMkuWeISmhdqDlzqqwUzSV1AgN258Si9+aEnrlLypq6L9/bH6uhqh2mykWKxobvwdtadP4tyvZ3Hm5xM4fuxbXPytHharFUKIUfde3EN7e27w4qUrjeIFJfJasPvJHdue+cVXUCCl3+9nn88nN6xffW7Ogwud9z0wdx4zGxcvNCAa7SeHwwkhBEJ9NxEO3QQJCZvNDhCBBr7+ThczIxLRYBiGuXjpSnOZZ40l0NWxe+sL696Kzwi3P27FRzPmhLjKfxq37oqB9a4Y+f+PP01/AdGs7tlCA8XMAAAAAElFTkSuQmCC",
+    "sw_on": "iVBORw0KGgoAAAANSUhEUgAAACgAAAAWCAYAAACyjt6wAAAD20lEQVR42tWXX4gVdRTHP+f8ZvbO7l1ZXcQWdoNEBE0F0QjqRUgIAnUfbFeJEupBerEkao2SoIeCLINSCF8tIndTyAwKhKBeIlDSNuhFVmwj0E1T9273z/zO6WF2Te0aa3uN+sLwm4Ezv/lwfodzviM00cCwh5FBiTPP7i7PjbCAFurtAS6JiN/qmzOSW8E9ftDLizrYYNDvxio3FuF/jf9HElyU86J8r/DJ+SmOfbBNKs0gpRncs8O+RQOvpSWWuENsgNkcoRzcixVAAyRtIAqNGmcs8vI7g3LoZki5GW7HIX+jvcxQowZ5jYgAgshtZs+nN3fALSekCWmpABLAHM9reF7LSbMkpBn8XmHPvi2y63pIuQHuQ9/TMZ8Xpq6Q46gIOtfTdDeyTmXy18uM//AVE+dO4xZZ0LucvhXrmN+ziOokBmYdXZpM/cab+x6ToRkmmbl55iPfnHXycbVCAyNB5lpvxXmmmXLy0/18e+R1Kpd+uSEi6+xm9SM7eGDLK8SI4+RZp6bVSR59d6scHhj2IO4uz79PRyPlx9BGb17HW5O5SFt74Iv9TzN6/EBRTxoQkZnOgFtRaovXbqL/xSPEiCWJSGzoz2mDZW89wZSKiOcZG7J59OU1rBVwZpGsHDhx9D1Gjx8gJCkiilvEYo7FvIATISRtjJ04ytcHXyIrB21UzbJ59OUZG0TEtdiQze44gjP31BGSwOTFK3wzvBsRxWLE3ZrGxryBaODkZ3u5MDZG2p64GW7GZgAdGPYArIw5Qiuy50aawU+jX1KdvAgizeGuq1URwS0yduIoSQmNdQRYOTDsQfugS5yFFkFa0YjdUYWJc6dA5FrNzaZ7Xzh3GgyZZlnYB13KHZKbcXsF48U7N0nH4bILExrAW1GDgBt09y6/bnzMTt29y0DxaZaJcbis0x17NCQ4zlwHGqqBRg3uXrmetFTG3eFvj1mKGGDxmo3EOhbacGB0ZFCiFptyWARpiRkQIW9EunoWsmbjEO5GCGkzXwJASFLcIsvXPUnP0nupT+WiiqhyGEDdXZIqx6pXGU9KqLcki0qtYjy4dTeL124i5nXA0ZAUlxariBDzOnctuZ/12/dRr0ZLM9XqVcaTKsfcXXRwBN27TSoIO9MSIkoxdObqp1ywKPTvOsJ9/UOENLvWpM2KFRFWPPQUA68eJ2kru5vENFNB2Ll3m1QGR9A7ahbcHVGh1A4Xzp7h7HefM3H2FGY53X0ruGf1w/QsXUW9hlluVp7fxCzcebtVjIW0lJCU/vSDCB4beH1qFnbrXzGsdmPHkWnDqrM1rP8Ly/9f/Gn6A/WPVFaUtNN+AAAAAElFTkSuQmCC",
+    "sw_on_hover": "iVBORw0KGgoAAAANSUhEUgAAACgAAAAWCAYAAACyjt6wAAAD/UlEQVR42tWXUYhVVRSGv7X3OeeemTvOoMhgOaDli2MjSkRgWj0USaFGGRNECcVIvYS+OEJJD0FBWk9GIfoSgeQ1JWUeNIJQJnwJalSisCHIicBMnevcce65Z6/Vw53JRmdy7GrUgs3hHNbe+9//+ln7P8IUUTLz3SJh4t3MZM8JZnMLo2cFF0XEpttzIuQ6cCXz3d0Sdhy1Yvts1qjxpAWWqtJuhlw/4ybDQARzjnPiOeWEQ+cu0rdltVQm9p4W4ETC7n57Nkl4K0lZZAZ5BiE0zppqHSCAjyAugHOQjTGYZby+cZXsuxakXEvxnq/snWILvVkVqlWCACKI2T/nTkNOlEQUUvB+/Jth1StYVs1JmyJfaILKZbb3rJStfy23TGLuuG1vncOWy5fIzXAiuEbLaSjFWY4L54b54ZvjDA2eREPgjoWdLL73YdrntzN6GTVUW+e4qPw7OzY+JL0TmORP5vptfbGVT0fL1MyIGlabGYhRaHIc3fs+fR+9zaXzv05KKbbO4dHuV3mq5w1CwEzJW9pcPFLmmZ5VcqBk5sXM5OMBmrMRvo9j5tcyjEaZA8wCabNnz5uvcOzQLgCc83W91DsDqnWpLV+1jk07DhICGsUiec39krSw+IVljDoRsXyENcVWOqoZeivAaQgUZ3mO7P2QY4d24aMYEYdqQENOCDmqAREhihO+7T/Mvp2v0dzi3dgV1WIrHfkIa0TE3Lhg15thTrDGmTOi2HPxtzKf7d5WBzZev6ly87yGc57PP3mPn8/8RNocmQZMjfUArlQyD3TlGYLdgtKqkjbDd19/SaV8od70pgA3WauCamCg/zCFFFfLEKCrVDLvhjtoM2FuCPUe2jBADHEwNDgAIjiZ6ZLC2cGTmCIhBxPmDnfQ5rhNYao3f7Qp5ri2IYbFOO89CI1rUABTmLegE8ywGSw5wfG8BYsRh3kPYpxvG2LYjV8rp6MEQ9CGATpPdQyW3PcIhbSImSF/W2bBrH6IZQ+spZahcQEDTnd3S3AATjgggqg1rkERoVYNtM+fy+rnejFVfBTDNCCjOEY1sPKJF1nUtYTRkVycR5xwAMCZmUQt9FXKDBUSHNY4i847RkeUp1/exrKV68hrGZjhfDRpiAh5LeOuzvvZ0LuTsStB0ybnKmWGohb6zEzcfnAblksF2Jw0ISKEGQnnBqoyE0IQNr17kMef7yVOUjTkkwYiPLj2JbZ+8AVJoWiWS0ibnACbNyyXyn5wt9UsmBnOCWkRzp4Z5NSJI5z9cQANOXcuvIeuFY9x95KlZGNoCNOYhdtvtxRVpZBGJOlVPyiCZRk2NppTSG9gt/4Nw2pWbz9XdQpJof6ckWH9X1j+/+JP0x/OhmQ27cWNOwAAAABJRU5ErkJggg==",
 }
 
 def apply_dark_theme(win):
+    pick_mono(win)
     s = ttk.Style(win)
     s.theme_use("clam")  # the only built-in theme that honours custom colours everywhere
     win.configure(bg=BG)
 
     s.configure(".", background=BG, foreground=FG, fieldbackground=FIELD, bordercolor=BORDER,
                 lightcolor=BORDER, darkcolor=BORDER, troughcolor=SURFACE, focuscolor=ACCENT,
-                selectbackground=ACCENT, selectforeground="#ffffff", insertcolor=FG,
+                selectbackground=ACCENT, selectforeground=SEL_FG, insertcolor=FG,
                 arrowcolor=FG, font=FONT)
     s.map(".", foreground=[("disabled", DISABLED)])
 
     s.configure("TLabel", background=BG, foreground=FG)
     s.configure("Muted.TLabel", foreground=MUTED)
-    s.configure("Title.TLabel", font=FONT_TITLE)
+    s.configure("Word.TLabel", font=FONT_WORD, foreground=BLUE)
+    s.configure("Data.TLabel", font=MONO_SMALL, foreground=DIM)
     s.configure("TLabelframe", background=BG, bordercolor=BG, lightcolor=BG, darkcolor=BG,
                 relief="flat", borderwidth=0)
-    s.configure("TLabelframe.Label", background=BG, foreground=MUTED, font=FONT_BOLD)
+    s.configure("TLabelframe.Label", background=BG, foreground=MUTED, font=FONT)
 
     # Buttons: the clam focus ring (focuscolor) marks keyboard focus; the edge marks the button itself
-    s.configure("TButton", background=BUTTON, foreground=FG, padding=(14, 6), relief="flat",
-                bordercolor=BUTTON_EDGE, lightcolor=BUTTON, darkcolor=BUTTON, focusthickness=1)
+    s.configure("TButton", background=BUTTON, foreground=FG, padding=(14, 6), relief="raised",
+                bordercolor=BUTTON_EDGE, lightcolor=BUTTON_EDGE, darkcolor=BUTTON_EDGE, focusthickness=1)
     s.map("TButton",
-          background=[("disabled", BG), ("pressed", BORDER), ("active", HOVER)],
+          background=[("disabled", BG), ("pressed", RULE), ("active", HOVER)],
           bordercolor=[("disabled", BORDER), ("focus", ACCENT)],
-          lightcolor=[("disabled", BG), ("active", HOVER)],
-          darkcolor=[("disabled", BG), ("active", HOVER)])
-    s.configure("Accent.TButton", background=PRIMARY, foreground="#ffffff", font=FONT_BOLD,
+          lightcolor=[("disabled", RULE)], darkcolor=[("disabled", RULE)])
+    s.configure("Accent.TButton", background=PRIMARY, foreground=ON_BLUE, font=FONT_BOLD,
                 padding=(30, 9), bordercolor=PRIMARY, lightcolor=PRIMARY, darkcolor=PRIMARY,
-                focuscolor="#ffffff")
-    primary = [("disabled", SURFACE), ("pressed", PRIMARY_PRESSED), ("active", PRIMARY_HOVER)]
+                focuscolor=ON_BLUE)
+    primary = [("disabled", PANEL), ("pressed", PRIMARY_PRESSED), ("active", PRIMARY_HOVER)]
     s.map("Accent.TButton", background=primary, lightcolor=primary, darkcolor=primary,
-          bordercolor=[("disabled", BORDER), ("focus", "#ffffff"), ("pressed", PRIMARY_PRESSED),
+          bordercolor=[("disabled", BORDER), ("focus", WHITE), ("pressed", PRIMARY_PRESSED),
                        ("active", PRIMARY_HOVER)],
           foreground=[("disabled", DISABLED)])
     # Quiet text-only buttons (Clear log, Show, the log toggle)
-    for name, bg in (("Link.TButton", BG), ("Tab.Link.TButton", SURFACE)):
+    for name, bg in (("Link.TButton", BG), ("Tab.Link.TButton", SURFACE), ("Panel.Link.TButton", PANEL)):
         s.configure(name, background=bg, foreground=MUTED, padding=(6, 2), relief="flat",
                     bordercolor=bg, lightcolor=bg, darkcolor=bg)
         s.map(name, foreground=[("active", FG)], background=[("active", bg), ("pressed", bg)],
               bordercolor=[("focus", ACCENT)], lightcolor=[("active", bg)], darkcolor=[("active", bg)])
-    s.configure("Header.Link.TButton", foreground=FG, font=FONT_BOLD, padding=(0, 2))
+    s.configure("Settings.TButton", background=RAISED, foreground=FG, padding=(14, 5), relief="raised",
+                bordercolor=RULE, lightcolor=RULE, darkcolor=RULE)
+    s.map("Settings.TButton", background=[("pressed", RAISED), ("active", RAISED_HOVER)],
+          foreground=[("active", BLUE)], bordercolor=[("focus", ACCENT)],
+          lightcolor=[("focus", ACCENT)], darkcolor=[("focus", ACCENT)])
+    s.configure("Header.Link.TButton", foreground=FG, padding=(0, 2))
     s.configure("Accent.Link.TButton", foreground=ACCENT)
+    for name in ("Panel.Link.TButton", "Tab.Link.TButton"):
+        s.configure("Accent." + name, foreground=ACCENT)
+        s.map("Accent." + name, foreground=[("active", PRIMARY_HOVER)])
+    s.configure("Panel.TLabel", background=PANEL, foreground=FG)
+    s.configure("Tab.Data.TLabel", background=SURFACE, font=MONO_SMALL, foreground=DIM)
+    s.configure("Panel.Data.TLabel", background=PANEL, font=MONO_SMALL, foreground=DIM)
+    s.configure("Panel.TFrame", background=PANEL)
 
     field = dict(fieldbackground=FIELD, bordercolor=FIELD_EDGE, lightcolor=FIELD, darkcolor=FIELD, padding=5)
     s.configure("TEntry", **field)
@@ -460,7 +508,7 @@ def apply_dark_theme(win):
     win.option_add("*TCombobox*Listbox.background", FIELD)
     win.option_add("*TCombobox*Listbox.foreground", FG)
     win.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
-    win.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
+    win.option_add("*TCombobox*Listbox.selectForeground", SEL_FG)
     win.option_add("*TCombobox*Listbox.font", FONT)
     win.option_add("*TCombobox*Listbox.relief", "flat")
 
@@ -500,14 +548,14 @@ def apply_dark_theme(win):
     for w in ("TLabel", "Muted.TLabel", "TCheckbutton", "TRadiobutton", "TLabelframe", "TFrame"):
         # widgets inside a tab sit on the slightly lighter tab surface
         s.configure("Tab." + w, background=SURFACE)
-    s.configure("Tab.TLabelframe.Label", background=SURFACE, foreground=MUTED, font=FONT_BOLD)
+    s.configure("Tab.TLabelframe.Label", background=SURFACE, foreground=MUTED, font=FONT)
     s.configure("Tab.TLabelframe", bordercolor=SURFACE, lightcolor=SURFACE, darkcolor=SURFACE,
                 relief="flat", borderwidth=0)
     s.configure("Tab.Muted.TLabel", foreground=MUTED)
     for w in ("Tab.TCheckbutton", "Tab.TRadiobutton"):
         s.map(w, background=[("active", SURFACE)])
 
-    s.configure("Horizontal.TProgressbar", troughcolor=SURFACE, background=ACCENT, bordercolor=SURFACE,
+    s.configure("Horizontal.TProgressbar", troughcolor=RULE, background=ACCENT, bordercolor=SURFACE,
                 lightcolor=ACCENT, darkcolor=ACCENT, thickness=6)
     s.configure("Vertical.TScrollbar", background=SURFACE, troughcolor=FIELD, bordercolor=FIELD,
                 lightcolor=SURFACE, darkcolor=SURFACE, arrowcolor=MUTED, gripcount=0)
@@ -530,7 +578,7 @@ def mask_secrets(cmd):
 
 def style_text(widget, **kw):
     opts = dict(background=FIELD, foreground=FG, insertbackground=FG, selectbackground=ACCENT,
-                selectforeground="#ffffff", relief="flat", borderwidth=0, highlightthickness=1,
+                selectforeground=SEL_FG, relief="flat", borderwidth=0, highlightthickness=1,
                 highlightbackground=FIELD_EDGE, highlightcolor=ACCENT, padx=8, pady=6)
     widget.configure(**{**opts, **kw})
 
@@ -662,17 +710,19 @@ class App(tk.Tk):
     def _build_ui(self):
         header = ttk.Frame(self, padding=(16, 12, 16, 0))
         header.pack(fill="x")
-        mark = tk.Canvas(header, width=int(30 * self.scale), height=int(30 * self.scale),
-                         background=BG, highlightthickness=0)
-        self._draw_mark(mark, int(30 * self.scale))
-        mark.pack(side="left", padx=(0, 10))
-        ttk.Label(header, text="yt-dlp downloader", style="Title.TLabel").pack(side="left")
+        ttk.Label(header, text="yt-dlp", style="Word.TLabel").pack(side="left")
+        # block cursor: blinks green only while downloads run, dim otherwise
+        self.cursor = tk.Frame(header, width=max(8, int(10 * self.scale)), height=max(14, int(18 * self.scale)),
+                               background=DIM)
+        self.cursor.pack(side="left", padx=(3, 0), pady=(6, 0))
+        self._cursor_on = True
+        self._blink_cursor()
         ttk.Label(header, text="Paste links, pick options, download.", style="Muted.TLabel").pack(
             side="left", padx=(14, 0), pady=(6, 0))
         ttk.Checkbutton(header, text="Advanced mode", variable=self.v["advanced_mode"], style="Switch.TCheckbutton",
                         command=self._apply_mode).pack(side="right", pady=(4, 0))
-        ttk.Button(header, text="Settings", style="Link.TButton", command=self._open_settings).pack(
-            side="right", padx=(0, 14), pady=(4, 0))
+        ttk.Button(header, text="Settings", style="Settings.TButton", command=self._open_settings).pack(
+            side="right", padx=(0, 14), pady=(0, 0))
         self.adv_show = ttk.Button(header, text="Show", style="Accent.Link.TButton",
                                    command=lambda: (self.v["advanced_mode"].set(True), self._apply_mode()))
         self.adv_note = ttk.Label(header, style="Muted.TLabel")
@@ -680,7 +730,7 @@ class App(tk.Tk):
 
         self.notices = ttk.Frame(self)  # holds the banner and the first-start question; empty = zero height
         self.notices.pack(fill="x", padx=16)
-        self.banner = tk.Frame(self.notices, background=SURFACE, highlightthickness=1, highlightbackground=LOG_ERR)
+        self.banner = tk.Frame(self.notices, background=SURFACE, highlightthickness=1, highlightbackground=LOG_WARN)
         self.banner_text = tk.Label(self.banner, background=SURFACE, foreground=FG, font=FONT, anchor="w",
                                     justify="left")
         self.banner_text.pack(side="left", padx=(14, 10), pady=10)
@@ -757,7 +807,7 @@ class App(tk.Tk):
         cmdf.grid(row=3, column=0, sticky="ew", pady=(10, 0))
         cmdf.columnconfigure(0, weight=1)
         self.cmd_preview = tk.Text(cmdf, height=3, wrap="word")
-        style_text(self.cmd_preview, font=MONO, foreground=LOG_INFO)
+        style_text(self.cmd_preview, font=MONO, foreground=WHITE)
         self.cmd_preview.grid(row=0, column=0, sticky="ew")
         self.cmd_preview.configure(state="disabled")
         ttk.Button(cmdf, text="Copy", command=self._copy_cmd).grid(row=0, column=1, sticky="n", padx=(6, 0))
@@ -814,17 +864,14 @@ class App(tk.Tk):
         self._live_line = False
         self._show_log(self.v["log_open"].get())
 
-    @staticmethod
-    def _draw_mark(c, size):
-        """App mark: rounded red square with a white download arrow (matches icon.ico)."""
-        r, s = size * 0.22, size - 1
-        c.create_polygon(r, 0, s - r, 0, s, 0, s, r, s, s - r, s, s, s - r, s, r, s, 0, s, 0, s - r, 0, r, 0, 0,
-                         smooth=True, fill=PRIMARY, outline=PRIMARY)
-        w = max(2, size // 11)
-        c.create_line(size / 2, size * 0.2, size / 2, size * 0.62, fill="white", width=w, capstyle="round")
-        c.create_line(size * 0.32, size * 0.46, size / 2, size * 0.64, size * 0.68, size * 0.46,
-                      fill="white", width=w, capstyle="round", joinstyle="round")
-        c.create_line(size * 0.28, size * 0.8, size * 0.72, size * 0.8, fill="white", width=w, capstyle="round")
+    def _blink_cursor(self):
+        if getattr(self, "running", None):
+            self._cursor_on = not self._cursor_on
+            self.cursor.configure(background=GREEN if self._cursor_on else BG)
+        else:
+            self._cursor_on = True
+            self.cursor.configure(background=DIM)
+        self.after(530, self._blink_cursor)
 
     def _show_log(self, open_):
         self.v["log_open"].set(open_)
@@ -1130,7 +1177,7 @@ class App(tk.Tk):
         ttk.Checkbutton(upd, text="Keep yt-dlp, ffmpeg and Deno up to date", variable=self.v["auto_update"],
                         style="Tab.Switch.TCheckbutton").pack(side="left")
         ttk.Button(upd, text="Check now", command=lambda: self._check_updates(True)).pack(side="left", padx=(16, 0))
-        ttk.Label(upd, text=f"yt-dlp GUI {APP_VERSION}", style="Tab.Muted.TLabel").pack(side="left", padx=(12, 0))
+        ttk.Label(upd, text=f"yt-dlp GUI {APP_VERSION}", style="Tab.Data.TLabel").pack(side="left", padx=(12, 0))
 
         dl = ttk.LabelFrame(f, text="Downloads", padding=8, style="Tab.TLabelframe")
         dl.grid(row=6, column=0, columnspan=4, sticky="ew", pady=(0, 10))
@@ -1183,7 +1230,7 @@ class App(tk.Tk):
         found = {"yt-dlp": self._resolve_ytdlp(), "ffmpeg": self._ffmpeg_found(), "Deno": find_tool("deno")}
         for name, label in self.comp_status.items():
             ok = bool(found[name])
-            label.configure(text="Installed" if ok else "Missing", foreground=LOG_OK if ok else LOG_ERR)
+            label.configure(text="Installed" if ok else "Missing", foreground=LOG_OK if ok else LOG_WARN)
             self.comp_vars[name].set(not ok)  # pre-tick whatever is missing
         if hasattr(self, "banner_text"):
             self._update_banner(found)
@@ -1844,7 +1891,7 @@ class App(tk.Tk):
         self.queue_box = ttk.Frame(parent)  # packed once the first link is queued
         head = ttk.Frame(self.queue_box)
         head.pack(fill="x", pady=(12, 2))
-        self.queue_title = ttk.Label(head, text="Queue", font=FONT_BOLD, style="Muted.TLabel")
+        self.queue_title = ttk.Label(head, text="Queue", style="Muted.TLabel")
         self.queue_title.pack(side="left")
         ttk.Button(head, text="Clear finished", style="Link.TButton",
                    command=self._clear_finished).pack(side="right")
@@ -1860,7 +1907,7 @@ class App(tk.Tk):
         self.queue_rows = ttk.Frame(self.queue_canvas)
         self.queue_rows.columnconfigure(0, weight=1)
         win = self.queue_canvas.create_window(0, 0, window=self.queue_rows, anchor="nw")
-        max_h = int(190 * self.scale)
+        max_h = int(260 * self.scale)
 
         def sync(_=None):
             self.queue_canvas.itemconfigure(win, width=self.queue_canvas.winfo_width())
@@ -1877,26 +1924,36 @@ class App(tk.Tk):
 
     def _enqueue(self, url):
         self._item_count += 1
-        row = ttk.Frame(self.queue_rows, padding=(0, 5))
+        # a panel: 1px rule border, slim coloured left edge that encodes the state
+        row = tk.Frame(self.queue_rows, background=PANEL, highlightthickness=1, highlightbackground=RULE,
+                       highlightcolor=RULE)
+        edge = tk.Frame(row, width=4, background=STATE_COLOUR["queued"])
+        edge.grid(row=0, column=0, rowspan=3, sticky="ns")
+        body = ttk.Frame(row, style="Panel.TFrame", padding=(12, 8, 8, 8))
+        body.grid(row=0, column=1, rowspan=3, sticky="nsew")
         row.columnconfigure(1, weight=1)
-        thumb = tk.Label(row, background=BG, borderwidth=0)  # gridded once a thumbnail arrives
-        title = ttk.Label(row, text=self._short(url), anchor="w", width=1)
+        row.rowconfigure(0, weight=1)
+        body.columnconfigure(1, weight=1)
+        thumb = tk.Label(body, background=PANEL, borderwidth=0)  # gridded once a thumbnail arrives
+        title = ttk.Label(body, text=self._short(url), anchor="w", width=1, style="Panel.TLabel")
         title.grid(row=0, column=1, sticky="ew")
-        status = ttk.Label(row, text="Waiting", style="Muted.TLabel", anchor="e")
-        status.grid(row=0, column=2, padx=(10, 2))
+        status = ttk.Label(body, text="Waiting", style="Panel.Data.TLabel", anchor="w")
+        status.grid(row=1, column=1, sticky="ew", pady=(1, 0))
         item = {"url": url, "state": "queued", "title": url, "row": row, "label": title, "status": status,
-                "n": self._item_count, "thumb": thumb, "cancelled": False, "prefix": "", "proc": None}
-        retry = ttk.Button(row, text="Retry", style="Accent.Link.TButton", command=lambda it=item: self._retry(it))
+                "n": self._item_count, "thumb": thumb, "cancelled": False, "prefix": "", "proc": None,
+                "edge": edge}
+        retry = ttk.Button(body, text="Retry", style="Accent.Panel.Link.TButton",
+                           command=lambda it=item: self._retry(it))
         item["retry"] = retry  # shown only for failed or stopped rows
-        btn = ttk.Button(row, text="\u2715", style="Link.TButton", width=3,
+        btn = ttk.Button(body, text="Remove", style="Panel.Link.TButton",
                          command=lambda it=item: self._dismiss(it))
-        btn.grid(row=0, column=4)
-        slot = tk.Frame(row, height=max(5, int(6 * self.scale)), background=FIELD)  # clam ignores thickness
-        slot.grid(row=1, column=0, columnspan=5, sticky="ew", pady=(5, 0))
-        bar = tk.Frame(slot, background=ACCENT)  # the fill; its width is the percentage
+        btn.grid(row=0, column=4, rowspan=2, padx=(4, 0))
+        slot = tk.Frame(body, height=4, background=RULE)  # clam ignores thickness
+        slot.grid(row=2, column=1, columnspan=4, sticky="ew", pady=(7, 0))
+        bar = tk.Frame(slot, background=STATE_COLOUR["queued"])  # the fill; its width is the percentage
         item["bar"] = bar
         item["btn"] = btn
-        row.pack(fill="x")
+        row.pack(fill="x", pady=(0, 6))
         self.items.append(item)
         if not self.queue_box.winfo_ismapped():
             self.queue_box.pack(fill="x")
@@ -1911,12 +1968,13 @@ class App(tk.Tk):
     def _item_update(self, item, state=None, status=None, title=None, progress=None):
         if state:
             item["state"] = state
-            colour = {"done": LOG_OK, "failed": LOG_ERR, "stopped": MUTED}.get(state, MUTED)
-            item["status"].configure(foreground=colour)
-            item["btn"].configure(text="\u2715")
-            item["bar"].configure(background={"done": LOG_OK, "failed": LOG_ERR}.get(state, ACCENT))
+            colour = STATE_COLOUR.get(state, RULE)
+            item["status"].configure(foreground=colour if state != "queued" else DIM)
+            item["btn"].configure(text="Stop" if state == "running" else "Remove")
+            item["edge"].configure(background=colour)
+            item["bar"].configure(background=colour)
             if state in ("failed", "stopped"):
-                item["retry"].grid(row=0, column=3)
+                item["retry"].grid(row=0, column=3, rowspan=2)
             else:
                 item["retry"].grid_remove()
             self._save_queue()
@@ -2212,7 +2270,7 @@ class App(tk.Tk):
         if img and item in self.items and item["row"].winfo_exists():
             item["img"] = img  # keep a reference or Tk drops it
             item["thumb"].configure(image=img)
-            item["thumb"].grid(row=0, column=0, padx=(0, 10))
+            item["thumb"].grid(row=0, column=0, rowspan=2, padx=(0, 12))
 
     def _notify_finished(self, text):
         if not self.v["notify"].get() or self.focus_displayof() is not None:
