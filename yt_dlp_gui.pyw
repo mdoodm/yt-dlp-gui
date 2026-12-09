@@ -720,7 +720,7 @@ class App(tk.Tk):
         header = ttk.Frame(self, padding=(16, 12, 16, 0))
         header.pack(fill="x")
         ttk.Label(header, text="YT-DLP GUI", style="Word.TLabel").pack(side="left")
-        # block cursor: blinks green only while downloads run, dim otherwise
+        # block cursor: always blinks green, faster while downloads run
         self.cursor = tk.Frame(header, width=max(8, int(10 * self.scale)), height=max(14, int(18 * self.scale)),
                                background=DIM)
         self.cursor.pack(side="left", padx=(3, 0), pady=(6, 0))
@@ -874,13 +874,14 @@ class App(tk.Tk):
         self._show_log(self.v["log_open"].get())
 
     def _blink_cursor(self):
-        if getattr(self, "running", None) or getattr(self, "busy", False):
-            self._cursor_on = not self._cursor_on  # bright green <-> dark green, so it reads as a green blink
+        """Green block cursor, like Stingray's: it always blinks, and blinks faster while work is running."""
+        active = bool(getattr(self, "running", None) or getattr(self, "busy", False))
+        self._cursor_on = not self._cursor_on
+        try:
             self.cursor.configure(background=GREEN if self._cursor_on else GREEN_DIM)
-        else:
-            self._cursor_on = True
-            self.cursor.configure(background=DIM)
-        self.after(450, self._blink_cursor)
+        except tk.TclError:
+            return
+        self.after(380 if active else 650, self._blink_cursor)
 
     def _show_log(self, open_):
         self.v["log_open"].set(open_)
