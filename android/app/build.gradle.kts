@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.mdoodm.ytdlpgui"
         minSdk = 29      // Android 10: MediaStore downloads need no storage permission
         targetSdk = 36   // Android 16. Android 17 runs it through compatibility behaviour; see android/README.md
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
 
     // Release signing: your own key, never stored in the project. build.sh passes the keystore path and

@@ -35,7 +35,7 @@ from tkinter import filedialog, ttk
 
 APP_NAME = "YT-DLP GUI"
 APP_AUTHOR = "mdoodm"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 APP_REPO = "mdoodm/yt-dlp-gui"
 UPDATE_FREQUENCIES = {"Every start": 0, "Daily": 24 * 3600, "Weekly": 7 * 24 * 3600, "Monthly": 30 * 24 * 3600}
 DEFAULT_FREQUENCY = "Daily"  # how often the automatic update checks run
