@@ -1,0 +1,46 @@
+name: Something broke
+description: A download fails, the app won't start or update, or something else went wrong.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. The log and the exact link (or the site) are what make a problem fixable.
+        If yt-dlp itself says a site isn't supported or has changed, check [yt-dlp's issues](https://github.com/yt-dlp/yt-dlp/issues) first; that is fixed upstream.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+      placeholder: I pasted a playlist link and pressed Download. The first video finished, then every row after it said Failed.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Which app?
+      options:
+        - Windows
+        - Linux, Flatpak
+        - Linux, running the .pyw script
+        - Android
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Shown in Settings, for example `1.3.0`.
+    validations:
+      required: true
+  - type: input
+    id: ytdlp
+    attributes:
+      label: yt-dlp version
+      description: Shown in Settings, for example `2026.12.01`.
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Open the log in the app and paste the lines around the error. Remove anything private.
+      render: text

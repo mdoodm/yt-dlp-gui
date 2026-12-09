@@ -111,12 +111,16 @@ docs/                   screenshots for this README
 
 ## Third-party software
 
-This app is a front end. The components it bundles or downloads keep their own licenses:
+This app is a front end. The full list, with licenses and source links, is in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). In short, the components it bundles or downloads keep their own licenses:
 
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp): Unlicense (bundled in the exe)
 - [FFmpeg builds by yt-dlp](https://github.com/yt-dlp/FFmpeg-Builds): GPL (downloaded on request, not bundled)
 - [Deno](https://github.com/denoland/deno): MIT (downloaded on request, not bundled)
 - [PyInstaller](https://pyinstaller.org): used only to build the exe
+
+## License and changes
+
+The app's own code is [MIT](LICENSE). The Android APK includes a GPL-3.0 library, so it is distributed under the GPL-3.0 as a whole (see the notices). What changed in each version is in the [changelog](CHANGELOG.md).
 
 ## Credits
 
