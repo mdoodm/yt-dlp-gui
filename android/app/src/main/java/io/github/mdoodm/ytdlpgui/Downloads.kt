@@ -70,6 +70,11 @@ class Prefs(ctx: Context) {
     var wifiOnly: Boolean
         get() = sp.getBoolean("wifi_only", false)
         set(v) = sp.edit().putBoolean("wifi_only", v).apply()
+    /** How often the automatic update checks run, in hours (0 = every start). */
+    var updateEveryHours: Int
+        get() = sp.getInt("update_every_hours", 24)
+        set(v) = sp.edit().putInt("update_every_hours", v).apply()
+    val updateEveryMs: Long get() = updateEveryHours * 3600_000L
     var appAutoUpdate: Boolean
         get() = sp.getBoolean("app_auto_update", true)
         set(v) = sp.edit().putBoolean("app_auto_update", v).apply()
@@ -258,7 +263,7 @@ object Downloads {
     fun updateNow() = scope.launch { doUpdate() }
 
     private fun maybeUpdate() {
-        if (prefs.autoUpdate && System.currentTimeMillis() - prefs.lastUpdate > 24 * 3600_000L) doUpdate()
+        if (prefs.autoUpdate && System.currentTimeMillis() - prefs.lastUpdate >= prefs.updateEveryMs) doUpdate()
     }
 
     private fun doUpdate() {

@@ -105,10 +105,10 @@ object Updater {
         }
     }
 
-    /** Called at start-up: at most once a day, and only when the user has automatic updates on. */
+    /** Called at start-up: no more often than the chosen frequency, and only when the user has automatic updates on. */
     fun checkIfDue(ctx: Context) {
         val p = Downloads.prefs
-        if (p.appAutoUpdate && System.currentTimeMillis() - p.lastAppCheck > 24 * 3600_000L) check(ctx)
+        if (p.appAutoUpdate && System.currentTimeMillis() - p.lastAppCheck >= p.updateEveryMs) check(ctx)
     }
 
     fun download(ctx: Context, rel: AppRelease) {

@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
-# Runs Gradle inside a rootless Podman container (same approach as the other Android projects here).
-# Usage: ./build.sh assembleDebug | assembleRelease | --stop
+# Runs Gradle inside a rootless Podman container (same approach as the Stingray project).
+# Usage: ./build.sh assembleDebug
+#        ./build.sh assembleRelease  -> signs with ~/.android/ytdlpgui-release.jks if it exists (asks for the
+#                                       password) and prints the APK path, size, version and certificate SHA-256.
+#        ./build.sh --keygen         -> creates that keystore with keytool from the container (asks for a passphrase)
+#        ./build.sh --stop           -> stop the container
 set -euo pipefail
 cd "$(dirname "$0")"
 IMAGE=docker.io/library/eclipse-temurin:21-jdk
 NAME=ytdlpgui-gradle
 SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
+KEYSTORE="${YTDLPGUI_KEYSTORE:-$HOME/.android/ytdlpgui-release.jks}"
+ALIAS="${YTDLPGUI_KS_ALIAS:-ytdlpgui}"
 if [[ "${1:-}" == "--stop" ]]; then podman rm -f "$NAME" >/dev/null 2>&1 || true; exit 0; fi
 mkdir -p "$HOME/.gradle" "$HOME/.android"
 if [[ "$(podman inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" != "true" ]]; then
@@ -16,12 +22,37 @@ if [[ "$(podman inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" != "true" 
     -v "$PWD":/work -v "$SDK":/sdk -v "$HOME/.gradle":"$HOME/.gradle" -v "$HOME/.android":"$HOME/.android" \
     -w /work "$IMAGE" sleep infinity >/dev/null
 fi
-# Release signing: set YTDLPGUI_KEYSTORE (path) and be asked for the password; it never touches disk.
-ENVS=()
-if [[ "$*" == *Release* && -n "${YTDLPGUI_KEYSTORE:-}" && -f "$YTDLPGUI_KEYSTORE" ]]; then
-  [[ -z "${YTDLPGUI_KS_PASS:-}" ]] && { read -r -s -p "Keystore password: " YTDLPGUI_KS_PASS; echo; }
-  ENVS=(-e YTDLPGUI_KEYSTORE="$YTDLPGUI_KEYSTORE" -e YTDLPGUI_KS_PASS="$YTDLPGUI_KS_PASS")
-elif [[ "$*" == *Release* ]]; then
-  echo "Note: YTDLPGUI_KEYSTORE not set, so the release APK will be unsigned (it cannot be installed until signed)." >&2
+# No keytool on the host, so create the key with the JDK in the container. Both passwords must be the
+# same (the Gradle config uses the store password for the key); keytool prompts for them itself.
+if [[ "${1:-}" == "--keygen" ]]; then
+  [[ -e "$KEYSTORE" ]] && { echo "$KEYSTORE already exists; move it away first (releases signed with it can only be updated by the same key)." >&2; exit 1; }
+  echo "Use the SAME passphrase for the keystore and for the key."
+  podman exec -it "$NAME" keytool -genkeypair -v -keystore "$KEYSTORE" -alias "$ALIAS" \
+    -keyalg EC -groupname secp384r1 -sigalg SHA384withECDSA -validity 10000
+  chmod 600 "$KEYSTORE"
+  echo "Created $KEYSTORE. Back it up somewhere safe and offline, with your passphrase."
+  exit 0
 fi
-podman exec -i -w /work "${ENVS[@]}" "$NAME" ./gradlew "$@"
+# Release signing: if the key exists and a release task was asked for, prompt for its password and pass it
+# to Gradle through the environment only (configuration cache off so it is never written to disk).
+SIGN_ENV=()
+if [[ "$*" == *Release* && -f "$KEYSTORE" ]]; then
+  [[ -z "${YTDLPGUI_KS_PASS:-}" ]] && { read -r -s -p "Keystore password: " YTDLPGUI_KS_PASS; echo; }
+  SIGN_ENV=(-e YTDLPGUI_KEYSTORE="$KEYSTORE" -e YTDLPGUI_KS_PASS="$YTDLPGUI_KS_PASS" -e YTDLPGUI_KS_ALIAS="$ALIAS")
+  set -- "$@" --no-configuration-cache
+elif [[ "$*" == *Release* ]]; then
+  echo "Note: $KEYSTORE not found (run ./build.sh --keygen), so the release APK will be unsigned and cannot be installed." >&2
+fi
+podman exec -i -w /work "${SIGN_ENV[@]}" "$NAME" ./gradlew "$@"
+# After a signed release build: show what was produced so it can be compared with the previous release.
+if [[ ${#SIGN_ENV[@]} -gt 0 ]]; then
+  APK=$(ls -t app/build/outputs/apk/release/*.apk 2>/dev/null | head -1 || true)
+  if [[ -n "$APK" ]]; then
+    BT=$(ls -d "$SDK"/build-tools/*/ | sort -V | tail -1); BT=/sdk/build-tools/$(basename "$BT")
+    echo
+    echo "APK:     $PWD/$APK"
+    echo "Size:    $(stat -c %s "$APK") bytes ($(du -h "$APK" | cut -f1))"
+    podman exec -w /work "$NAME" "$BT/apksigner" verify --print-certs "$APK" 2>&1 \
+      | grep -E "^(Verifies|WARNING|Signer #1 certificate (DN|SHA-256))" | sed 's/^Signer #1 certificate /Cert /'
+  fi
+fi

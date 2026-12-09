@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Builds the signed release APK and the files a GitHub release needs. It does NOT publish anything;
-# it prints the command so you can review it first.  Usage: YTDLPGUI_KEYSTORE=~/.android/ytdlpgui.jks ./release.sh
+# it prints the command so you can review it first.  Usage: ./release.sh  (key: ~/.android/ytdlpgui-release.jks, see ./build.sh --keygen)
 set -euo pipefail
 cd "$(dirname "$0")"
-[[ -n "${YTDLPGUI_KEYSTORE:-}" ]] || { echo "Set YTDLPGUI_KEYSTORE to your release keystore first." >&2; exit 1; }
+[[ -f "${YTDLPGUI_KEYSTORE:-$HOME/.android/ytdlpgui-release.jks}" ]] || { echo "No keystore: run ./build.sh --keygen first." >&2; exit 1; }
 ./build.sh assembleRelease
 VER=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -1)
 OUT=build/release-files; rm -rf "$OUT"; mkdir -p "$OUT"

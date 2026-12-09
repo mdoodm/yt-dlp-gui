@@ -340,6 +340,7 @@ private fun SettingsScreen(padding: PaddingValues) {
     var parallel by remember { mutableIntStateOf(p.parallel) }
     var auto by remember { mutableStateOf(p.autoUpdate) }
     var appAuto by remember { mutableStateOf(p.appAutoUpdate) }
+    var every by remember { mutableIntStateOf(p.updateEveryHours) }
     var notify by remember { mutableStateOf(p.notify) }
     var wifi by remember { mutableStateOf(p.wifiOnly) }
     val version = remember { Updater.currentVersion(ctx) }
@@ -381,6 +382,13 @@ private fun SettingsScreen(padding: PaddingValues) {
                     OutlineKey("Check now", { Updater.check(ctx, manual = true) })
                 }
                 SwitchRow("Check GitHub for new versions", appAuto, { appAuto = it; p.appAutoUpdate = it })
+                Text("Check for updates", color = Term.Dim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
+                Actions(Modifier.padding(top = 8.dp)) {
+                    listOf("Every start" to 0, "Daily" to 24, "Weekly" to 168, "Monthly" to 720).forEach { (label, h) ->
+                        FilterChip(selected = every == h, onClick = { every = h; p.updateEveryHours = h }, label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Term.Blue.copy(alpha = 0.18f), selectedLabelColor = Term.White))
+                    }
+                }
             }
             SectionRule("Background downloads")
             Panel(accent = Term.Yellow) {

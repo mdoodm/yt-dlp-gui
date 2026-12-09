@@ -37,7 +37,8 @@ APP_NAME = "YT-DLP GUI"
 APP_AUTHOR = "mdoodm"
 APP_VERSION = "1.2.0"
 APP_REPO = "mdoodm/yt-dlp-gui"
-UPDATE_INTERVAL = 24 * 3600  # automatic checks run at most once a day
+UPDATE_FREQUENCIES = {"Every start": 0, "Daily": 24 * 3600, "Weekly": 7 * 24 * 3600, "Monthly": 30 * 24 * 3600}
+DEFAULT_FREQUENCY = "Daily"  # how often the automatic update checks run
 FFMPEG_MAX_AGE_DAYS = 30  # ffmpeg builds are ~200 MB, so refresh them monthly, not daily
 FROZEN = getattr(sys, "frozen", False)  # True when running as the PyInstaller .exe
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else sys.argv[0]))
@@ -346,6 +347,7 @@ DEFAULTS = {
     "auto_update": False,
     "auto_update_asked": False,
     "last_update_check": "0",
+    "update_frequency": DEFAULT_FREQUENCY,
     # Downloads
     "parallel": "1",
     "thumbnails": True,
@@ -353,7 +355,7 @@ DEFAULTS = {
     "watch_clipboard": True,
 }
 # Remembered across "Reset all options", which only covers the download options
-PERSISTENT_KEYS = ("advanced_mode", "log_open", "auto_update", "auto_update_asked", "last_update_check",
+PERSISTENT_KEYS = ("advanced_mode", "log_open", "auto_update", "auto_update_asked", "last_update_check", "update_frequency",
                    "parallel", "thumbnails", "notify", "watch_clipboard")
 SIMPLE_TABS = ("General", "Format")
 SECRET_KEYS = ("password", "twofactor", "video_password")  # never written to settings.json
@@ -1195,7 +1197,10 @@ class App(tk.Tk):
         upd.grid(row=5, column=0, columnspan=4, sticky="ew", pady=(0, 10))
         ttk.Checkbutton(upd, text="Keep yt-dlp, ffmpeg and Deno up to date", variable=self.v["auto_update"],
                         style="Tab.Switch.TCheckbutton").pack(side="left")
-        ttk.Button(upd, text="Check now", command=lambda: self._check_updates(True)).pack(side="left", padx=(16, 0))
+        ttk.Label(upd, text="Check", style="Tab.TLabel").pack(side="left", padx=(16, 6))
+        ttk.Combobox(upd, textvariable=self.v["update_frequency"], values=list(UPDATE_FREQUENCIES), width=11,
+                     state="readonly").pack(side="left")
+        ttk.Button(upd, text="Check now", command=lambda: self._check_updates(True)).pack(side="left", padx=(12, 0))
         ttk.Label(upd, text=f"{APP_NAME} {APP_VERSION} by {APP_AUTHOR}  \u00b7  {system_label()}", style="Tab.Data.TLabel").pack(side="left", padx=(12, 0))
 
         dl = ttk.LabelFrame(f, text="Downloads", padding=8, style="Tab.TLabelframe")
@@ -1624,7 +1629,7 @@ class App(tk.Tk):
             last = float(self.v["last_update_check"].get())
         except ValueError:
             last = 0.0
-        if time.time() - last >= UPDATE_INTERVAL:
+        if time.time() - last >= UPDATE_FREQUENCIES.get(self.v["update_frequency"].get(), UPDATE_FREQUENCIES[DEFAULT_FREQUENCY]):
             self._check_updates()
 
     def _ask_auto_update(self):
