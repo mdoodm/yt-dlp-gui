@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs Gradle inside a rootless Podman container (same approach as the Stingray project).
+# Runs Gradle inside a rootless Podman container.
 # Usage: ./build.sh assembleDebug
 #        ./build.sh assembleRelease  -> signs with ~/.android/ytdlpgui-release.jks if it exists (asks for the
 #                                       password) and prints the APK path, size, version and certificate SHA-256.

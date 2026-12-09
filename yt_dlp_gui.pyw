@@ -376,7 +376,7 @@ def first_token(s):
 
 
 # ------------------------------------------------------------------ theme
-# Stingray design language: true black, raised panels with hairline rules, colour only ever carries meaning
+# Design language: true black, raised panels with hairline rules, colour only ever carries meaning
 BLACK = "#000000"
 PANEL = "#0E1218"
 RULE = "#222A36"
@@ -885,7 +885,7 @@ class App(tk.Tk):
         self._show_log(self.v["log_open"].get())
 
     def _blink_cursor(self):
-        """Green block cursor, like Stingray's: it always blinks, and blinks faster while work is running."""
+        """Green block cursor: it always blinks, and blinks faster while work is running."""
         active = bool(getattr(self, "running", None) or getattr(self, "busy", False))
         self._cursor_on = not self._cursor_on
         try:
