@@ -1,0 +1,75 @@
+name: windows-build
+
+# Builds the Windows zip with build.bat on a GitHub Windows machine.
+# Run it from the Actions tab (or `gh workflow run windows-build.yml -f tag=v1.3.0`).
+# With a tag, the zip is attached to that release and its checksum added to SHA256SUMS.txt,
+# which is what the app's updater checks. Without one, the zip is only kept as a build artifact.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach the zip to (leave empty to only build)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check the version matches the tag
+        if: ${{ inputs.tag != '' }}
+        shell: pwsh
+        run: |
+          $want = "${{ inputs.tag }}".TrimStart("v")
+          $line = Select-String -Path yt_dlp_gui.pyw -Pattern '^APP_VERSION = "(.*)"' | Select-Object -First 1
+          $have = $line.Matches[0].Groups[1].Value
+          if ($want -ne $have) { throw "APP_VERSION is $have but the tag is ${{ inputs.tag }}" }
+
+      - name: Build
+        shell: cmd
+        run: build.bat /nopause
+
+      - name: Check the exe exists and starts
+        shell: pwsh
+        run: |
+          if (-not (Test-Path dist\yt-dlp-GUI\yt-dlp-GUI.exe)) { throw "exe missing" }
+          if (-not (Test-Path dist\yt-dlp-GUI\bin\yt-dlp.exe)) { throw "bundled yt-dlp.exe missing" }
+          Get-ChildItem dist
+          $p = Start-Process -FilePath dist\yt-dlp-GUI\yt-dlp-GUI.exe -PassThru
+          Start-Sleep -Seconds 10
+          $p.Refresh()
+          if ($p.HasExited) { throw "exe exited early with code $($p.ExitCode)" }
+          Write-Host "exe still running (pid $($p.Id))"
+          Stop-Process -Id $p.Id -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yt-dlp-GUI-win64
+          path: dist/yt-dlp-GUI-win64.zip
+
+      - name: Attach to the release
+        if: ${{ inputs.tag != '' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ inputs.tag }}"
+          $hash = (Get-FileHash dist\yt-dlp-GUI-win64.zip -Algorithm SHA256).Hash.ToLower()
+          New-Item -ItemType Directory -Force sums | Out-Null
+          gh release download $tag --pattern SHA256SUMS.txt --dir sums --clobber 2>$null
+          $path = "sums\SHA256SUMS.txt"
+          $lines = @()
+          if (Test-Path $path) { $lines = Get-Content $path | Where-Object { $_ -notmatch "yt-dlp-GUI-win64.zip" } }
+          $lines += "$hash  yt-dlp-GUI-win64.zip"
+          [System.IO.File]::WriteAllText((Join-Path $PWD $path), (($lines -join "`n") + "`n"))
+          gh release upload $tag dist\yt-dlp-GUI-win64.zip $path --clobber
+          Get-Content $path
