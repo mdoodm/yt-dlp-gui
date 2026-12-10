@@ -68,7 +68,7 @@ jobs:
           gh release download $tag --pattern SHA256SUMS.txt --dir sums --clobber 2>$null
           $path = "sums\SHA256SUMS.txt"
           $lines = @()
-          if (Test-Path $path) { $lines = Get-Content $path | Where-Object { $_ -notmatch "yt-dlp-GUI-win64.zip" } }
+          if (Test-Path $path) { $lines = @(Get-Content $path | Where-Object { $_ -notmatch "yt-dlp-GUI-win64.zip" }) }
           $lines += "$hash  yt-dlp-GUI-win64.zip"
           [System.IO.File]::WriteAllText((Join-Path $PWD $path), (($lines -join "`n") + "`n"))
           gh release upload $tag dist\yt-dlp-GUI-win64.zip $path --clobber
