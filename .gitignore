@@ -19,3 +19,6 @@ desktop.ini
 graphify-out/
 .flatpak-repo/
 flatpak/out/
+
+# Release output (release.sh)
+release-out/

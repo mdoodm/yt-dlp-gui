@@ -140,6 +140,10 @@ def main():
         app.update()
         e.focus_force()
         app.update()
+        if app.focus_get() is not e:  # simulated keys only reach a focused widget; CI desktops can refuse focus
+            print("SKIP: Ctrl+A selects all in ttk Entry  [the window could not take keyboard focus]", flush=True)
+            e.destroy()
+            return
         e.event_generate("<Control-a>")
         app.update()
         check("Ctrl+A selects all in ttk Entry", bool(e.selection_present()) and e.selection_get() == "hello world",

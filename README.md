@@ -6,6 +6,7 @@ A friendly front end for [yt-dlp](https://github.com/yt-dlp/yt-dlp) on Windows, 
 
 <a href="https://github.com/mdoodm/yt-dlp-gui/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/mdoodm/yt-dlp-gui?label=release&color=5FD68D&labelColor=0E1218"></a>
 <img alt="Windows, Linux and Android" src="https://img.shields.io/badge/runs%20on-Windows%20%C2%B7%20Linux%20%C2%B7%20Android-E8EDF3?labelColor=0E1218">
+<a href="https://github.com/mdoodm/yt-dlp-gui/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/mdoodm/yt-dlp-gui/ci.yml?branch=main&label=tests&labelColor=0E1218"></a>
 <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-E8EDF3?labelColor=0E1218"></a>
 
 **[Download the latest release](https://github.com/mdoodm/yt-dlp-gui/releases/latest)** or jump to [install](#install)
@@ -72,7 +73,7 @@ To build it yourself: `flatpak-builder --user --install --force-clean build-dir 
 
 ## Updates
 
-Turn on automatic updates and choose how often to check: every start, daily, weekly or monthly. The app tells you what it will do on your system, and every download is checked against `SHA256SUMS.txt` first.
+Turn on automatic updates and choose how often to check: every start, daily, weekly or monthly. The app tells you what it will do on your system. Before it installs a new version of itself, it checks the release's signature and the file's checksum, and refuses the update if either is wrong.
 
 | App | What happens |
 |---|---|
@@ -92,11 +93,20 @@ YouTube now requires a JavaScript runtime to unlock most formats, and yt-dlp use
 <summary><b>Building, publishing and project layout</b></summary>
 <br>
 
-**Windows exe.** Double-click `build.bat`, or run `build.bat /nopause`. It creates an isolated build environment in `.build-venv\`, installs the pinned PyInstaller, downloads `bin\yt-dlp.exe` if needed, builds `dist\yt-dlp-GUI\` and zips it as `dist\yt-dlp-GUI-win64.zip` (about 33 MB). `build.bat /onefile` makes a single exe instead, which unpacks itself to `%TEMP%` on every launch; the folder build is the default because antivirus scanners flag that behaviour.
+**Releasing.** One command does the whole release: write the version's section in [CHANGELOG.md](CHANGELOG.md), then run
 
-**Flatpak.** Run `flatpak/make-bundle.sh`, then attach `flatpak/out/*` to a GitHub release tagged to match `APP_VERSION`. Without that asset, Flatpak users only see that a new version exists.
+```sh
+./release.sh --desktop 1.3.1 --android 1.1.1 --dry-run   # checks only
+./release.sh --desktop 1.3.1 --android 1.1.1              # either flag on its own works too
+```
 
-**Android.** `android/release.sh` builds and signs the APK and checksum file; see [android/README.md](android/README.md). Releases are tagged `android-vX.Y.Z`.
+It bumps the versions, tags and pushes, builds the Flatpak and APK here while GitHub Actions builds the Windows zip, then writes `SHA256SUMS.txt`, signs it as `SHA256SUMS.txt.sig`, publishes the releases with notes taken from the changelog, and downloads them again to check the signature. It asks for both passphrases at the start. If it stops part-way, run the same command again.
+
+**Signing.** `./release.sh keygen` creates the release key once (`~/.config/ytdlpgui-release/sums-signing.pem`, passphrase-protected) and writes its public half to [`release-key.pub.pem`](release-key.pub.pem) and into the app. Back the private key and passphrase up offline: the app refuses updates that aren't signed by it. The APK is also signed with its own Android key (`cd android && ./build.sh --keygen`), because Android only installs updates signed by the same key.
+
+**Tests.** `python3 tests/smoke_test.py` (under `xvfb-run` without a display) drives the real window: shortcuts, Settings, the queue with a stand-in yt-dlp, restarts, parallel downloads and the signature check. [CI](.github/workflows/ci.yml) runs it on Linux and Windows for every push, then builds the Windows zip.
+
+**Windows zip by hand.** On Windows, double-click `build.bat` or run `build.bat /nopause`. It creates an isolated build environment in `.build-venv\`, installs the pinned PyInstaller, downloads `bin\yt-dlp.exe` if needed, builds `dist\yt-dlp-GUI\` and zips it as `dist\yt-dlp-GUI-win64.zip`. `build.bat /onefile` makes a single exe instead, which unpacks itself to `%TEMP%` on every launch; the folder build is the default because antivirus scanners flag that behaviour.
 
 **Where things are stored.** yt-dlp, ffmpeg and Deno live in a `bin` folder next to the app (or `%LOCALAPPDATA%\yt-dlp-gui\bin` / `~/.local/share/yt-dlp-gui/bin` if that isn't writable). The app puts it first on the `PATH` it passes to yt-dlp, and you can point it at your own copies on the Setup tab.
 
@@ -105,6 +115,9 @@ yt_dlp_gui.pyw          the whole desktop app (Tkinter, standard library only)
 android/                the Android app (Kotlin, Jetpack Compose)
 flatpak/                Flatpak manifest, launcher, desktop entry and metainfo
 build.bat               builds dist\yt-dlp-GUI\ and its zip
+release.sh              the whole release: versions, builds, signed checksums, publishing
+release-key.pub.pem     public key that release checksums are signed with
+tests/                  smoke test run by CI on Linux and Windows
 requirements-build.txt  build-only dependency (PyInstaller, pinned)
 assets/, docs/          banner and screenshots for this README
 ```

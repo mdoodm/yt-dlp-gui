@@ -2,6 +2,11 @@
 
 Desktop versions are tagged `vX.Y.Z` (Windows, Linux script and Flatpak). The Android app has its own version, tagged `android-vX.Y.Z`.
 
+## Desktop 1.3.1
+
+### Changed
+- **Signed updates.** Each release's `SHA256SUMS.txt` is signed with the project's release key, and the app checks that signature before it installs a new version of itself. A copy run from source now also checks the new script against the signed checksums.
+
 ## Desktop 1.3.0
 
 ### Added
