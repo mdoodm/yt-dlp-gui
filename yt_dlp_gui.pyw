@@ -37,6 +37,10 @@ APP_NAME = "YT-DLP GUI"
 APP_AUTHOR = "mdoodm"
 APP_VERSION = "1.3.0"
 APP_REPO = "mdoodm/yt-dlp-gui"
+# Public half of the key that signs each release's SHA256SUMS.txt (ECDSA P-256, base64 DER, as in
+# release-key.pub.pem). Set by `./release.sh keygen`. While it is empty, updates are checked against
+# SHA256SUMS.txt only; once it is set, an update without a valid SHA256SUMS.txt.sig is refused.
+RELEASE_PUBKEY = ""
 UPDATE_FREQUENCIES = {"Every start": 0, "Daily": 24 * 3600, "Weekly": 7 * 24 * 3600, "Monthly": 30 * 24 * 3600}
 DEFAULT_FREQUENCY = "Daily"  # how often the automatic update checks run
 FFMPEG_MAX_AGE_DAYS = 30  # ffmpeg builds are ~200 MB, so refresh them monthly, not daily
@@ -164,6 +168,80 @@ def github_json(path):
         "User-Agent": "yt-dlp-gui", "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=20) as r:
         return json.load(r)
+
+
+# ---- Release signature check: ECDSA P-256 with SHA-256, standard library only ----
+# Signatures are made with `openssl dgst -sha256 -sign`, so anyone can also check them with
+# `openssl dgst -sha256 -verify release-key.pub.pem -signature SHA256SUMS.txt.sig SHA256SUMS.txt`.
+_P = 2**256 - 2**224 + 2**192 + 2**96 - 1
+_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551
+_B = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b
+_G = (0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296,
+      0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5)
+
+
+def _ec_add(p1, p2):
+    if p1 is None:
+        return p2
+    if p2 is None:
+        return p1
+    (x1, y1), (x2, y2) = p1, p2
+    if x1 == x2:
+        if (y1 + y2) % _P == 0:
+            return None
+        lam = (3 * x1 * x1 - 3) * pow(2 * y1, -1, _P) % _P
+    else:
+        lam = (y2 - y1) * pow(x2 - x1, -1, _P) % _P
+    x3 = (lam * lam - x1 - x2) % _P
+    return x3, (lam * (x1 - x3) - y1) % _P
+
+
+def _ec_mul(k, pt):
+    out = None
+    while k:
+        if k & 1:
+            out = _ec_add(out, pt)
+        pt = _ec_add(pt, pt)
+        k >>= 1
+    return out
+
+
+def _der_ints(sig):
+    """(r, s) from a DER ECDSA signature: SEQUENCE { INTEGER r, INTEGER s }."""
+    if len(sig) < 8 or sig[0] != 0x30 or sig[1] != len(sig) - 2:
+        raise ValueError("malformed signature")
+    vals, i = [], 2
+    for _ in range(2):
+        if sig[i] != 0x02:
+            raise ValueError("malformed signature")
+        ln = sig[i + 1]
+        vals.append(int.from_bytes(sig[i + 2:i + 2 + ln], "big"))
+        i += 2 + ln
+    if i != len(sig):
+        raise ValueError("malformed signature")
+    return vals
+
+
+def verify_release_signature(data, sig, pubkey_b64=None):
+    """True if `sig` (DER) is a valid ECDSA P-256/SHA-256 signature of `data` by the release key."""
+    import base64
+    import hashlib
+    try:
+        der = base64.b64decode(pubkey_b64 if pubkey_b64 is not None else RELEASE_PUBKEY)
+        if len(der) < 65 or der[-65] != 4:
+            return False
+        q = (int.from_bytes(der[-64:-32], "big"), int.from_bytes(der[-32:], "big"))
+        if (q[1] * q[1] - (q[0] ** 3 - 3 * q[0] + _B)) % _P:
+            return False  # not a point on the curve
+        r, s = _der_ints(sig)
+        if not (0 < r < _N and 0 < s < _N):
+            return False
+        e = int.from_bytes(hashlib.sha256(data).digest(), "big")
+        w = pow(s, -1, _N)
+        pt = _ec_add(_ec_mul(e * w % _N, _G), _ec_mul(r * w % _N, q))
+        return pt is not None and pt[0] % _N == r
+    except (ValueError, IndexError, TypeError):
+        return False
 
 
 def latest_stamp(name):
@@ -1684,13 +1762,48 @@ class App(tk.Tk):
             raise ValueError("download is larger than expected")
         return data
 
+    def _release_sums(self, assets):
+        """The release's SHA256SUMS.txt as {file name: sha256}, after checking its signature.
+        Returns None only when the release has no checksums and this build has no signing key."""
+        if "SHA256SUMS.txt" not in assets:
+            if RELEASE_PUBKEY:
+                raise ValueError("this release has no signed checksums")
+            return None
+        raw = self._get_bytes(assets["SHA256SUMS.txt"], 1 << 20)
+        if RELEASE_PUBKEY:
+            if "SHA256SUMS.txt.sig" not in assets:
+                raise ValueError("this release's checksums are not signed")
+            sig = self._get_bytes(assets["SHA256SUMS.txt.sig"], 4096)
+            if not verify_release_signature(raw, sig):
+                raise ValueError("the release's signature is not valid; the update was not installed")
+            self.q.put(("line", "Release signature verified."))
+        sums = {}
+        for ln in raw.decode("utf-8", "replace").splitlines():
+            parts = ln.split()
+            if len(parts) >= 2:
+                sums[parts[-1].lstrip("*")] = parts[0].lower()
+        return sums
+
+    def _checked(self, sums, name, blob):
+        import hashlib
+        want = (sums or {}).get(name)
+        if not want:
+            raise ValueError(f"no checksum is listed for {name}")
+        if hashlib.sha256(blob).hexdigest() != want:
+            raise ValueError("the download does not match its checksum")
+        return blob
+
     def _install_app_update(self, tag):
         """Fetch release `tag` and put it in place (a script) or stage it for the next restart (Windows)."""
         mode = app_update_mode()
         rel = github_json(f"repos/{APP_REPO}/releases/tags/{tag}")
         self.q.put(("line", f"Downloading yt-dlp GUI {tag}"))
+        assets = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
+        sums = self._release_sums(assets)
         if mode == "script":
             src = self._get_bytes(f"https://raw.githubusercontent.com/{APP_REPO}/{tag}/yt_dlp_gui.pyw", 5 << 20)
+            if RELEASE_PUBKEY or (sums and "yt_dlp_gui.pyw" in sums):  # older releases did not list the script
+                self._checked(sums, "yt_dlp_gui.pyw", src)
             text = src.decode("utf-8")
             compile(text, "yt_dlp_gui.pyw", "exec")  # refuse anything that is not valid Python
             if f'APP_VERSION = "{tag.lstrip("v")}"' not in text:
@@ -1702,22 +1815,13 @@ class App(tk.Tk):
             os.replace(path + ".new", path)
             self.q.put(("line", f"Replaced {path} (previous version kept as .bak)."))
             return
-        assets = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
         if mode == "bundle":
             arch = "aarch64" if ARM else "x86_64"
             fname = next((n for n in assets if n.lower().endswith(".flatpak") and arch in n.lower()), None) or \
                 next((n for n in assets if n.lower().endswith(".flatpak")), None)
-            if not fname or "SHA256SUMS.txt" not in assets:
+            if not fname or sums is None:
                 raise ValueError(f"this release has no Flatpak for {arch} with checksums")
-            sums = self._get_bytes(assets["SHA256SUMS.txt"], 1 << 20).decode("utf-8", "replace")
-            want = next((ln.split()[0].lower() for ln in sums.splitlines()
-                         if ln.split() and ln.split()[-1].lstrip("*") == fname), None)
-            if not want:
-                raise ValueError("no checksum is listed for the download")
-            blob = self._get_bytes(assets[fname])
-            import hashlib
-            if hashlib.sha256(blob).hexdigest() != want:
-                raise ValueError("the download does not match its checksum")
+            blob = self._checked(sums, fname, self._get_bytes(assets[fname]))
             stage = os.path.join(DATA_DIR, "yt-dlp-gui", "update")
             shutil.rmtree(stage, ignore_errors=True)
             os.makedirs(stage)
@@ -1727,17 +1831,9 @@ class App(tk.Tk):
             self.q.put(("line", f"Update {tag} is downloaded and verified: {self.staged_update}"))
             return
         zname = next((n for n in assets if n.lower().endswith(".zip") and "win" in n.lower()), None)
-        if not zname or "SHA256SUMS.txt" not in assets:
+        if not zname or sums is None:
             raise ValueError("this release has no Windows build with checksums")
-        sums = self._get_bytes(assets["SHA256SUMS.txt"], 1 << 20).decode("utf-8", "replace")
-        want = next((ln.split()[0].lower() for ln in sums.splitlines()
-                     if ln.split() and ln.split()[-1].lstrip("*") == zname), None)
-        if not want:
-            raise ValueError("no checksum is listed for the download")
-        blob = self._get_bytes(assets[zname])
-        import hashlib
-        if hashlib.sha256(blob).hexdigest() != want:
-            raise ValueError("the download does not match its checksum")
+        blob = self._checked(sums, zname, self._get_bytes(assets[zname]))
         stage = os.path.join(DATA_DIR, "yt-dlp-gui", "update")
         shutil.rmtree(stage, ignore_errors=True)
         os.makedirs(stage)

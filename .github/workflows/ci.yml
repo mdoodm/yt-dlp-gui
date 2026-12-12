@@ -1,0 +1,80 @@
+name: CI
+
+# Runs the smoke test on Linux and Windows, then builds the Windows zip with build.bat.
+# release.sh starts this on a release tag and downloads the zip from the run. Nothing here
+# publishes anything, because release files are signed on the maintainer's own machine.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Smoke test (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-tk xvfb
+          xvfb-run -a python3 tests/smoke_test.py
+
+      - uses: actions/setup-python@v7
+        if: runner.os == 'Windows'
+        with:
+          python-version: "3.12"
+
+      - name: Smoke test (Windows)
+        if: runner.os == 'Windows'
+        run: python tests/smoke_test.py
+
+  windows-zip:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Check the version matches the tag
+        if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+        shell: pwsh
+        run: |
+          $want = "${{ github.ref_name }}".TrimStart("v")
+          $line = Select-String -Path yt_dlp_gui.pyw -Pattern '^APP_VERSION = "(.*)"' | Select-Object -First 1
+          $have = $line.Matches[0].Groups[1].Value
+          if ($want -ne $have) { throw "APP_VERSION is $have but the tag is ${{ github.ref_name }}" }
+
+      - name: Build
+        shell: cmd
+        run: build.bat /nopause
+
+      - name: Check the exe exists and starts
+        shell: pwsh
+        run: |
+          if (-not (Test-Path dist\yt-dlp-GUI\yt-dlp-GUI.exe)) { throw "exe missing" }
+          if (-not (Test-Path dist\yt-dlp-GUI\bin\yt-dlp.exe)) { throw "bundled yt-dlp.exe missing" }
+          $p = Start-Process -FilePath dist\yt-dlp-GUI\yt-dlp-GUI.exe -PassThru
+          Start-Sleep -Seconds 10
+          $p.Refresh()
+          if ($p.HasExited) { throw "exe exited early with code $($p.ExitCode)" }
+          Write-Host "exe still running (pid $($p.Id))"
+          Stop-Process -Id $p.Id -Force
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: yt-dlp-GUI-win64
+          path: dist/yt-dlp-GUI-win64.zip
+          if-no-files-found: error
