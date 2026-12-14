@@ -18,7 +18,7 @@ APP_REPO = "mdoodm/yt-dlp-gui"
 # Public half of the key that signs each release's SHA256SUMS.txt (ECDSA P-256, base64 DER, as in
 # release-key.pub.pem). Set by `./release.sh keygen`. While it is empty, updates are checked against
 # SHA256SUMS.txt only; once it is set, an update without a valid SHA256SUMS.txt.sig is refused.
-RELEASE_PUBKEY = ""
+RELEASE_PUBKEY = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEyD7fntk0XRaGQiKEs6IICIWHUlOjIi7s9g41vGLwU27mBjLBqfZrZv4NmtpzfWsWCC3COrdxJXxwek1685qcQw=="
 # Release asset with the launcher and this package, used by copies run from source to update themselves
 SOURCE_ZIP = "yt-dlp-GUI-source.zip"
 SOURCE_NAMES = ("yt_dlp_gui.pyw", "ytdlpgui")  # the only top-level entries allowed in SOURCE_ZIP
