@@ -21,8 +21,12 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -37,6 +41,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -110,3 +116,25 @@ fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit, note
         Switch(checked, onCheckedChange = null)
     }
 }
+
+/** One option in a row of [Actions]; selected chips get the blue tint. */
+@Composable
+fun OptionChip(label: String, selected: Boolean, onClick: () -> Unit, mono: Boolean = false) =
+    FilterChip(selected = selected, onClick = onClick,
+        label = { if (mono) Text(label, fontFamily = DataMono) else Text(label) },
+        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Term.Blue.copy(alpha = 0.18f), selectedLabelColor = Term.White))
+
+/** Single-line text setting with an optional hint and an error shown while the value is invalid. */
+@Composable
+fun TextSetting(
+    label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier,
+    hint: String? = null, error: String? = null, placeholder: String? = null, mono: Boolean = false, number: Boolean = false,
+) = OutlinedTextField(
+    value = value, onValueChange = onChange, modifier = modifier.fillMaxWidth(), singleLine = true,
+    label = { Text(label) }, isError = error != null,
+    placeholder = placeholder?.let { { Text(it, color = Term.Dim) } },
+    supportingText = (error ?: hint)?.let { { Text(it) } },
+    textStyle = if (mono) MaterialTheme.typography.bodyMedium.copy(fontFamily = DataMono) else MaterialTheme.typography.bodyLarge,
+    keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Number else KeyboardType.Text, autoCorrectEnabled = false),
+    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Term.Blue, unfocusedBorderColor = Term.Rule),
+)
