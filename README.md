@@ -19,6 +19,8 @@ A friendly front end for [yt-dlp](https://github.com/yt-dlp/yt-dlp) on Windows, 
 - **Simple until you want more.** Simple mode shows only the essentials. **Advanced mode** adds every yt-dlp option, a live command preview and **List formats**.
 - **It sets itself up.** A banner offers to install whatever is missing, and the app keeps yt-dlp, ffmpeg and Deno current from their official releases. [Updates](#updates) covers the app itself too.
 - **Nothing to learn first.** Drag links onto the window, accept links copied to the clipboard, and get a notification when a batch finishes.
+- **Dark or light.** Dark by default; switch to light in Settings and it changes straight away.
+- **The same options on Android.** Quality per link, subtitles, SponsorBlock, embedded metadata and cover art, a cookies file, and a history of what you downloaded.
 
 ![Simple mode](docs/simple-mode.png)
 
@@ -78,7 +80,7 @@ Turn on automatic updates and choose how often to check: every start, daily, wee
 | App | What happens |
 |---|---|
 | yt-dlp, ffmpeg, Deno | Downloaded from their official GitHub releases for your system (Windows or Linux, x86_64 or aarch64). No admin rights or installers. |
-| Source `.pyw` | Replaced in place; the old file is kept as `.bak`. |
+| Source copy | Downloads the release's signed `yt-dlp-GUI-source.zip` and replaces `yt_dlp_gui.pyw` and the `ytdlpgui` folder; the old ones are kept as `.bak`. A copy still on 1.3.0 gets the new launcher only and then asks you to download the full release once. |
 | Windows build | Downloads the new zip and installs it when you click **Restart to finish update**. |
 | Flatpak | A Flatpak can't replace itself, so the app downloads the new bundle and copies the `flatpak install --user --reinstall` command to your clipboard. |
 | Android | Downloads the new APK; you tap Install. |
@@ -96,8 +98,8 @@ YouTube now requires a JavaScript runtime to unlock most formats, and yt-dlp use
 **Releasing.** One command does the whole release: write the version's section in [CHANGELOG.md](CHANGELOG.md), then run
 
 ```sh
-./release.sh --desktop 1.3.1 --android 1.1.1 --dry-run   # checks only
-./release.sh --desktop 1.3.1 --android 1.1.1              # either flag on its own works too
+./release.sh --desktop 1.4.0 --android 1.2.0 --dry-run   # checks only
+./release.sh --desktop 1.4.0 --android 1.2.0              # either flag on its own works too
 ```
 
 It bumps the versions, tags and pushes, builds the Flatpak and APK here while GitHub Actions builds the Windows zip, then writes `SHA256SUMS.txt`, signs it as `SHA256SUMS.txt.sig`, publishes the releases with notes taken from the changelog, and downloads them again to check the signature. It asks for both passphrases at the start. If it stops part-way, run the same command again.

@@ -2,10 +2,14 @@
 
 Desktop versions are tagged `vX.Y.Z` (Windows, Linux script and Flatpak). The Android app has its own version, tagged `android-vX.Y.Z`.
 
-## Desktop 1.3.1
+## Desktop 1.4.0
+
+### Added
+- **Light mode.** Settings, Appearance: choose Dark or Light. Dark stays the default, and the change applies straight away, without a restart.
 
 ### Changed
-- **Signed updates.** Each release's `SHA256SUMS.txt` is signed with the project's release key, and the app checks that signature before it installs a new version of itself. A copy run from source now also checks the new script against the signed checksums.
+- **Signed updates.** Each release's `SHA256SUMS.txt` is signed with the project's release key, and the app checks that signature before it installs a new version of itself.
+- **The app is now a small launcher plus a `ytdlpgui` folder** instead of one large file. Nothing changes for the Windows build or the Flatpak. A source copy now updates from the release's signed `yt-dlp-GUI-source.zip`. A source copy still on 1.3.0 can't fetch the new folder by itself: after updating it shows a message with a link, and you download the full release once.
 
 ## Desktop 1.3.0
 
@@ -37,6 +41,20 @@ Desktop versions are tagged `vX.Y.Z` (Windows, Linux script and Flatpak). The An
 
 ## Desktop 1.0.0
 - First release: a dark-themed Windows front end for yt-dlp.
+
+## Android 1.2.0
+
+### Added
+- **Quality for each link:** Best, 1080p, 720p, 480p, 360p, or audio only as MP3, M4A, Opus, FLAC or the original format. Set the default in Settings, and change a waiting link's quality from its row.
+- **Subtitles:** pick languages, include auto-generated ones, embed them in the video or save them as separate files, and convert to SRT, VTT or ASS.
+- **Embed metadata** (with chapters) and the thumbnail as cover art.
+- **SponsorBlock:** mark sponsor reads and other segments as chapters, or remove them, choosing which segment types.
+- **Cookies:** import a cookies.txt with the system file picker for age-restricted or members-only videos, and remove it again at any time.
+- **History screen:** finished downloads with thumbnail, date, size and location. Open, share or download again; remove single entries or clear the list. Links you downloaded before are marked when you add them again.
+- **Advanced settings:** playlist handling, file name template (with folders), speed limit, retries, parts downloaded at once, proxy, extra yt-dlp options, and a reset button.
+
+### Changed
+- A quality choice such as 720p is now a strict limit, as on the desktop: if a video has nothing at or below it, the download fails with a clear error instead of picking another size. Your quality from 1.1.0 is kept when you update.
 
 ## Android 1.1.0
 
