@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the Flatpak and writes the release files the in-app updater looks for. It publishes nothing.
-# Usage: flatpak/make-bundle.sh   then attach flatpak/out/* to a GitHub release tagged vX.Y.Z (matching APP_VERSION).
+# Usage: flatpak/make-bundle.sh   then attach flatpak/out/* to a GitHub release tagged vX.Y.Z (matching APP_VERSION in ytdlpgui/config.py).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ARCH=$(uname -m)

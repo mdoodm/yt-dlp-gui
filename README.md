@@ -111,7 +111,8 @@ It bumps the versions, tags and pushes, builds the Flatpak and APK here while Gi
 **Where things are stored.** yt-dlp, ffmpeg and Deno live in a `bin` folder next to the app (or `%LOCALAPPDATA%\yt-dlp-gui\bin` / `~/.local/share/yt-dlp-gui/bin` if that isn't writable). The app puts it first on the `PATH` it passes to yt-dlp, and you can point it at your own copies on the Setup tab.
 
 ```
-yt_dlp_gui.pyw          the whole desktop app (Tkinter, standard library only)
+yt_dlp_gui.pyw          starts the desktop app
+ytdlpgui/               the desktop app (Tkinter, standard library only)
 android/                the Android app (Kotlin, Jetpack Compose)
 flatpak/                Flatpak manifest, launcher, desktop entry and metainfo
 build.bat               builds dist\yt-dlp-GUI\ and its zip

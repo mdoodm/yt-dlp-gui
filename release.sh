@@ -2,7 +2,7 @@
 # One command for a release: bumps versions, tags, builds every file, signs the checksums and publishes.
 #
 #   ./release.sh keygen                              create the key that signs SHA256SUMS.txt (once)
-#   ./release.sh --desktop 1.3.1                     desktop release v1.3.1: Flatpak, Windows zip, script
+#   ./release.sh --desktop 1.3.1                     desktop release v1.3.1: Flatpak, Windows zip, source zip
 #   ./release.sh --android 1.1.1                     Android release android-v1.1.1: the APK
 #   ./release.sh --desktop 1.3.1 --android 1.1.1     both (the APK is attached to the desktop release too)
 #   add --dry-run                                    run every check and show the plan, change nothing
@@ -18,6 +18,9 @@ SIGN_KEY="${YTDLPGUI_SIGN_KEY:-$HOME/.config/ytdlpgui-release/sums-signing.pem}"
 PUB=release-key.pub.pem
 OUT=release-out
 REPO=mdoodm/yt-dlp-gui
+CONFIG=ytdlpgui/config.py    # APP_VERSION and RELEASE_PUBKEY live here
+LAUNCHER=yt_dlp_gui.pyw      # carries a copy of APP_VERSION for copies of 1.3.0, which update only this file
+SRCZIP=yt-dlp-GUI-source.zip # the launcher and ytdlpgui/, for copies run from source
 BANNER="https://raw.githubusercontent.com/$REPO/main/assets/banner.svg"
 
 say() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
@@ -31,9 +34,9 @@ if [[ "${1:-}" == "keygen" ]]; then
   ( umask 077; openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -aes-256-cbc -out "$SIGN_KEY" )
   openssl pkey -in "$SIGN_KEY" -pubout -out "$PUB"
   B64=$(openssl pkey -pubin -in "$PUB" -outform DER | base64 -w0)
-  sed -i "s|^RELEASE_PUBKEY = \".*\"|RELEASE_PUBKEY = \"$B64\"|" yt_dlp_gui.pyw
+  sed -i "s|^RELEASE_PUBKEY = \".*\"|RELEASE_PUBKEY = \"$B64\"|" "$CONFIG"
   say "Created $SIGN_KEY (private, passphrase-protected) and $PUB (public, goes in the repo)."
-  say "yt_dlp_gui.pyw now trusts this key. Commit both files: git add $PUB yt_dlp_gui.pyw"
+  say "$CONFIG now trusts this key. Commit both files: git add $PUB $CONFIG"
   echo "Back up $SIGN_KEY and its passphrase somewhere offline. Without them, no future update can be installed by the app."
   exit 0
 fi
@@ -54,7 +57,8 @@ for v in $DESKTOP $ANDROID; do [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "ve
 DTAG=${DESKTOP:+v$DESKTOP}; ATAG=${ANDROID:+android-v$ANDROID}
 
 ver_gt() { [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" == "$1" ]]; }
-cur_desktop() { sed -n 's/^APP_VERSION = "\(.*\)"/\1/p' yt_dlp_gui.pyw; }
+cur_desktop() { sed -n 's/^APP_VERSION = "\(.*\)"/\1/p' "$CONFIG"; }
+cur_launcher() { sed -n 's/^APP_VERSION = "\(.*\)"/\1/p' "$LAUNCHER"; }
 cur_android() { sed -n 's/.*versionName = "\(.*\)".*/\1/p' android/app/build.gradle.kts | head -1; }
 changelog() {  # body of "## <title>" in CHANGELOG.md, up to the next "## "
   awk -v h="## $1" '$0==h{f=1;next} /^## /{f=0} f' CHANGELOG.md | sed -e '/./,$!d' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'
@@ -72,7 +76,8 @@ git fetch -q origin main --tags
 [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] || die "main is not in step with GitHub; pull or push first"
 [[ -f "$SIGN_KEY" ]] || die "no signing key at $SIGN_KEY; run ./release.sh keygen first"
 [[ -f "$PUB" ]] || die "$PUB is missing from the repo"
-grep -q '^RELEASE_PUBKEY = "[A-Za-z0-9+/=]\+"' yt_dlp_gui.pyw || die "yt_dlp_gui.pyw has no RELEASE_PUBKEY; run ./release.sh keygen (or commit what it changed)"
+grep -q '^RELEASE_PUBKEY = "[A-Za-z0-9+/=]\+"' "$CONFIG" || die "$CONFIG has no RELEASE_PUBKEY; run ./release.sh keygen (or commit what it changed)"
+[[ "$(cur_launcher)" == "$(cur_desktop)" ]] || die "APP_VERSION in $LAUNCHER ($(cur_launcher)) and $CONFIG ($(cur_desktop)) differ"
 [[ -n "$ANDROID" && ! -f "$HOME/.android/ytdlpgui-release.jks" ]] && die "no APK signing key at ~/.android/ytdlpgui-release.jks (cd android && ./build.sh --keygen)"
 
 resuming() { git rev-parse -q --verify "refs/tags/$1" >/dev/null; }
@@ -89,7 +94,7 @@ fi
 
 echo
 echo "Plan:"
-[[ -n "$DESKTOP" ]] && echo "  desktop $(cur_desktop) -> $DESKTOP   tag $DTAG   files: Flatpak (built here), Windows zip (built by CI)${ANDROID:+, APK}"
+[[ -n "$DESKTOP" ]] && echo "  desktop $(cur_desktop) -> $DESKTOP   tag $DTAG   files: Flatpak (built here), Windows zip (built by CI), $SRCZIP${ANDROID:+, APK}"
 [[ -n "$ANDROID" ]] && echo "  Android $(cur_android) -> $ANDROID   tag $ATAG   files: APK (built here)"
 echo "  then: SHA256SUMS.txt + SHA256SUMS.txt.sig for each release, notes from CHANGELOG.md, publish"
 if [[ $DRY -eq 1 ]]; then echo; say "Dry run: all checks passed, nothing was changed."; exit 0; fi
@@ -100,7 +105,7 @@ read -r -s -p "Passphrase for the release signing key: " YTDLPGUI_SIGN_PASS; ech
 export YTDLPGUI_SIGN_PASS
 openssl pkey -in "$SIGN_KEY" -passin env:YTDLPGUI_SIGN_PASS -noout 2>/dev/null || die "wrong passphrase for $SIGN_KEY"
 KEY_B64=$(openssl pkey -in "$SIGN_KEY" -passin env:YTDLPGUI_SIGN_PASS -pubout -outform DER | base64 -w0)
-grep -q "^RELEASE_PUBKEY = \"$KEY_B64\"" yt_dlp_gui.pyw || die "the app's RELEASE_PUBKEY is not the public half of $SIGN_KEY; releasing would break updates"
+grep -q "^RELEASE_PUBKEY = \"$KEY_B64\"" "$CONFIG" || die "the app's RELEASE_PUBKEY is not the public half of $SIGN_KEY; releasing would break updates"
 cmp -s <(openssl pkey -pubin -in "$PUB" -outform DER) <(printf '%s' "$KEY_B64" | base64 -d) || die "$PUB does not match $SIGN_KEY"
 if [[ -n "$ANDROID" && -z "${YTDLPGUI_KS_PASS:-}" ]]; then
   read -r -s -p "Passphrase for the APK keystore: " YTDLPGUI_KS_PASS; echo
@@ -114,7 +119,7 @@ else
   say "Bumping versions"
   MSG="Release"
   if [[ -n "$DESKTOP" ]]; then
-    sed -i "s/^APP_VERSION = \".*\"/APP_VERSION = \"$DESKTOP\"/" yt_dlp_gui.pyw
+    sed -i "s/^APP_VERSION = \".*\"/APP_VERSION = \"$DESKTOP\"/" "$CONFIG" "$LAUNCHER"
     sed -i "0,/<release version=/s|\(\s*\)<release version=|\1<release version=\"$DESKTOP\" date=\"$(date +%F)\"/>\n\1<release version=|" \
       flatpak/io.github.mdoodm.YtDlpGui.metainfo.xml
     MSG="$MSG desktop $DESKTOP"
@@ -124,7 +129,7 @@ else
     sed -i -e "s/versionCode = $code/versionCode = $((code + 1))/" -e "s/versionName = \".*\"/versionName = \"$ANDROID\"/" android/app/build.gradle.kts
     MSG="$MSG${DESKTOP:+,} Android $ANDROID"
   fi
-  git add -A yt_dlp_gui.pyw flatpak android/app/build.gradle.kts
+  git add -A "$LAUNCHER" "$CONFIG" flatpak android/app/build.gradle.kts
   git commit -q -m "$MSG" -m "Assisted with AI tools"
   [[ -n "$DESKTOP" ]] && git tag "$DTAG"
   [[ -n "$ANDROID" ]] && git tag "$ATAG"
@@ -175,8 +180,11 @@ if [[ -n "$DESKTOP" ]]; then
   cp flatpak/out/YT-DLP-GUI-*.flatpak "$D/"
   cp "$OUT/win/yt-dlp-GUI-win64.zip" "$D/"
   [[ -n "$ANDROID" ]] && cp "$OUT/$ATAG/yt-dlp-GUI-android.apk" "$D/"
-  # The script copy updates itself from the tagged source, so its checksum is listed (and signed) too.
-  sign "$D" "$(git show "$DTAG:yt_dlp_gui.pyw" | sha256sum | cut -d' ' -f1)  yt_dlp_gui.pyw"
+  # Copies run from source update themselves from this zip of the tagged launcher and package.
+  git archive --format=zip -o "$D/$SRCZIP" "$DTAG" "$LAUNCHER" ytdlpgui
+  # Copies of 1.3.0 fetch only the launcher from the tag and check it against this line, which
+  # sha256sum -c skips because the file is not attached.
+  sign "$D" "$(git show "$DTAG:$LAUNCHER" | sha256sum | cut -d' ' -f1)  $LAUNCHER"
 fi
 unset YTDLPGUI_SIGN_PASS YTDLPGUI_KS_PASS
 
@@ -220,6 +228,7 @@ if [[ -n "$DESKTOP" ]]; then
     echo "| | File | Notes |"; echo "|---|---|---|"
     echo "| **Linux** | \`YT-DLP-GUI-x86_64.flatpak\` | \`flatpak install --user YT-DLP-GUI-x86_64.flatpak\` |"
     echo '| **Windows** | `yt-dlp-GUI-win64.zip` | Windows 10 or 11 (64-bit). Extract it somewhere you can write to and run `yt-dlp-GUI\yt-dlp-GUI.exe`. |'
+    echo "| **Source** | \`$SRCZIP\` | Python 3 with Tk, on Windows or Linux. Extract it and run \`yt_dlp_gui.pyw\`; keep the \`ytdlpgui\` folder next to it. |"
     echo "$APKROW"; echo
     echo "## What's new"; echo
     changelog "Desktop $DESKTOP" | sed 's/^### /#### /'; echo

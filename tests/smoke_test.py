@@ -1,7 +1,8 @@
-"""Smoke test for yt_dlp_gui.pyw on Windows and Linux (stdlib only). Run: python tests/smoke_test.py
+"""Smoke test for yt_dlp_gui.pyw and the ytdlpgui package on Windows and Linux (stdlib only). Run: python tests/smoke_test.py
 On Linux without a display, run it under xvfb-run."""
-import importlib.machinery
-import importlib.util
+import io
+import re
+import zipfile
 import os
 import sys
 import tempfile
@@ -32,18 +33,15 @@ def guard(name):
     return deco
 
 
-loader = importlib.machinery.SourceFileLoader("g", os.path.join(ROOT, "yt_dlp_gui.pyw"))
-spec = importlib.util.spec_from_loader("g", loader)
-g = importlib.util.module_from_spec(spec)
-sys.modules["g"] = g
-loader.exec_module(g)
+sys.path.insert(0, ROOT)
+from ytdlpgui import app as gapp, config, settings, theme, tools, updater  # noqa: E402
 
 tmp = tempfile.mkdtemp(prefix="ytgui-test-")
-g.SETTINGS_FILE = os.path.join(tmp, "cfg", "settings.json")
-g.App._maybe_auto_update = lambda self: None
-g.App._ask_auto_update = lambda self: None
-g.App._dialog = lambda self, *a, **k: True
-g.App._check_clipboard = lambda self: None
+config.SETTINGS_FILE = os.path.join(tmp, "cfg", "settings.json")
+gapp.App._maybe_auto_update = lambda self: None
+gapp.App._ask_auto_update = lambda self: None
+gapp.App._dialog = lambda self, *a, **k: True
+gapp.App._check_clipboard = lambda self: None
 
 # Signature test vector: a throwaway P-256 key (not the release key) and a signature made with
 # `openssl dgst -sha256 -sign` over the message below.
@@ -73,6 +71,21 @@ def reachable(url):
     return False, last
 
 
+def source_zip(extra=None, replace=None):
+    """yt-dlp-GUI-source.zip as release.sh makes it (the launcher and ytdlpgui/), plus test tampering."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("ytdlpgui/", b"")
+        for name in ["yt_dlp_gui.pyw"] + ["ytdlpgui/" + f for f in sorted(os.listdir(os.path.join(ROOT, "ytdlpgui")))
+                                          if f.endswith(".py")]:
+            with open(os.path.join(ROOT, *name.split("/")), "rb") as fh:
+                data = fh.read()
+            z.writestr(name, (replace or {}).get(name, data))
+        for name, data in (extra or {}).items():
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
 def run_queue(app, timeout=60):
     app._download()
     mx = 0
@@ -88,16 +101,16 @@ def run_queue(app, timeout=60):
 
 
 def main():
-    app = g.App()
+    app = gapp.App()
     check("App constructs", True)
     app.update()
 
     if sys.platform == "win32":
-        check("WINDOWS is True and EXE == '.exe'", g.WINDOWS is True and g.EXE == ".exe", f"{g.WINDOWS!r} {g.EXE!r}")
+        check("WINDOWS is True and EXE == '.exe'", config.WINDOWS is True and config.EXE == ".exe", f"{config.WINDOWS!r} {config.EXE!r}")
     else:
-        check("WINDOWS is False and EXE == ''", g.WINDOWS is False and g.EXE == "", f"{g.WINDOWS!r} {g.EXE!r}")
+        check("WINDOWS is False and EXE == ''", config.WINDOWS is False and config.EXE == "", f"{config.WINDOWS!r} {config.EXE!r}")
 
-    c = g.COMPONENTS
+    c = tools.COMPONENTS
     if sys.platform == "win32":
         check("COMPONENTS urls are the Windows ones",
               c["yt-dlp"]["url"].endswith("yt-dlp.exe") and c["ffmpeg"]["url"].endswith("win64-gpl.zip")
@@ -105,13 +118,61 @@ def main():
 
     import base64
     sig = base64.b64decode(TV_SIG)
-    check("Signature: valid one is accepted", g.verify_release_signature(TV_MSG, sig, TV_PUB))
-    check("Signature: changed file is refused", not g.verify_release_signature(TV_MSG.replace(b"abc", b"abd"), sig, TV_PUB))
+    check("Signature: valid one is accepted", updater.verify_release_signature(TV_MSG, sig, TV_PUB))
+    check("Signature: changed file is refused", not updater.verify_release_signature(TV_MSG.replace(b"abc", b"abd"), sig, TV_PUB))
     bad = bytearray(sig); bad[-1] ^= 1
-    check("Signature: changed signature is refused", not g.verify_release_signature(TV_MSG, bytes(bad), TV_PUB))
-    check("Signature: garbage is refused", not g.verify_release_signature(TV_MSG, b"\x30\x00", TV_PUB))
-    if g.RELEASE_PUBKEY:
-        check("Release key decodes to a P-256 point", base64.b64decode(g.RELEASE_PUBKEY)[-65] == 4)
+    check("Signature: changed signature is refused", not updater.verify_release_signature(TV_MSG, bytes(bad), TV_PUB))
+    check("Signature: garbage is refused", not updater.verify_release_signature(TV_MSG, b"\x30\x00", TV_PUB))
+    if config.RELEASE_PUBKEY:
+        check("Release key decodes to a P-256 point", base64.b64decode(config.RELEASE_PUBKEY)[-65] == 4)
+
+    @guard("Launcher and package versions match")
+    def t_versions():
+        with open(os.path.join(ROOT, "yt_dlp_gui.pyw"), encoding="utf-8") as fh:
+            m = re.search(r'^APP_VERSION = "(.*)"', fh.read(), re.M)
+        check("Launcher APP_VERSION matches ytdlpgui/config.py", m and m.group(1) == config.APP_VERSION,
+              f"{m and m.group(1)!r} vs {config.APP_VERSION!r}")
+    t_versions()
+
+    @guard("Source zip update")
+    def t_source_zip():
+        ver = config.APP_VERSION
+        dest = os.path.join(tmp, "srcinstall")
+        os.makedirs(os.path.join(dest, "ytdlpgui"))
+        launcher = os.path.join(dest, "yt_dlp_gui.pyw")
+        with open(launcher, "w") as fh:
+            fh.write("# old launcher\n")
+        with open(os.path.join(dest, "ytdlpgui", "old_only.py"), "w") as fh:
+            fh.write("# old package\n")
+
+        def refused(blob, why):
+            try:
+                updater.install_source_zip(blob, ver, launcher)
+            except ValueError:
+                untouched = open(launcher).read() == "# old launcher\n" and \
+                    os.path.isfile(os.path.join(dest, "ytdlpgui", "old_only.py"))
+                check(f"Source zip: {why} is refused, install untouched", untouched)
+                return
+            check(f"Source zip: {why} is refused", False, "it was installed")
+        refused(source_zip(extra={"../evil.py": b"x = 1\n"}), "'..' entry")
+        refused(source_zip(extra={"/abs.py": b"x = 1\n"}), "absolute path")
+        refused(source_zip(extra={"other/thing.py": b"x = 1\n"}), "unexpected top-level name")
+        refused(source_zip(replace={"ytdlpgui/app.py": b"def broken(:\n"}), "invalid Python")
+        try:
+            updater.install_source_zip(source_zip(), "0.0.1", launcher)
+            check("Source zip: wrong version is refused", False)
+        except ValueError:
+            check("Source zip: wrong version is refused", True)
+
+        updater.install_source_zip(source_zip(), ver, launcher)
+        same = all(open(os.path.join(dest, *n.split("/")), "rb").read() == open(os.path.join(ROOT, *n.split("/")), "rb").read()
+                   for n in ["yt_dlp_gui.pyw", "ytdlpgui/config.py", "ytdlpgui/app.py"])
+        check("Source zip: good zip installs launcher and package", same)
+        check("Source zip: previous copies kept as .bak",
+              os.path.isfile(launcher + ".bak") and os.path.isfile(os.path.join(dest, "ytdlpgui.bak", "old_only.py")))
+        check("Source zip: no leftover temp folder",
+              not [n for n in os.listdir(dest) if n.startswith(".ytdlpgui-update-")], repr(os.listdir(dest)))
+    t_source_zip()
 
     for name, comp in c.items():
         ok, info = reachable(comp["url"])
@@ -161,6 +222,30 @@ def main():
         app.update()
     t_settings()
 
+    @guard("Theme switch")
+    def t_theme():
+        check("Theme defaults to Dark", app.v["theme"].get() == "Dark" and theme.C.name == "Dark",
+              f"{app.v['theme'].get()} {theme.C.name}")
+        app._open_settings()
+        app.update()
+        app.v["theme"].set("Light")
+        app.update()
+        check("Switching to Light applies the palette", theme.C.name == "Light" and app.cget("bg") == theme.LIGHT["BG"]
+              and app.urls.cget("background") == theme.LIGHT["FIELD"], f"{theme.C.name} {app.cget('bg')}")
+        check("Theme setting round-trips through settings.json", settings.load_settings().get("theme") == "Light")
+        low = [(fg, bg, round(theme.contrast(theme.LIGHT[fg], theme.LIGHT[bg]), 2))
+               for fg in ("FG", "MUTED", "ACCENT", "GREEN", "YELLOW", "RED")
+               for bg in ("BG", "PANEL", "SURFACE", "FIELD")
+               if theme.contrast(theme.LIGHT[fg], theme.LIGHT[bg]) < 4.5]
+        low += [("ON_ACCENT", "ACCENT", 0)] if theme.contrast(theme.LIGHT["ON_ACCENT"], theme.LIGHT["ACCENT"]) < 4.5 else []
+        check("Light text colours reach 4.5:1", not low, repr(low))
+        app.v["theme"].set("Dark")
+        app.update()
+        check("Switching back to Dark applies the palette", theme.C.name == "Dark" and app.cget("bg") == theme.DARK["BG"])
+        app.settings_win.withdraw()
+        app.update()
+    t_theme()
+
     # fake yt-dlp
     fake_dir = os.path.join(tmp, "fake")
     os.makedirs(fake_dir)
@@ -194,12 +279,17 @@ def main():
 
     @guard("Queue survives restart")
     def t_restart():
+        app.v["theme"].set("Light")
+        app.update()
         app._on_close()
         time.sleep(0.2)
-        app2 = g.App()
+        app2 = gapp.App()
         app2.update()
         states = [i["state"] for i in app2.items]
         check("Restored rows after restart", states == ["done", "failed", "done"], repr(states))
+        check("Light theme restored after restart", app2.v["theme"].get() == "Light" and theme.C.name == "Light")
+        app2.v["theme"].set("Dark")
+        app2.update()
         app2.v["ytdlp_path"].set(bat)
         app2.v["output_dir"].set(out_dir)
         return app2
