@@ -13,7 +13,7 @@ from pathlib import Path
 
 APP_NAME = "YT-DLP GUI"
 APP_AUTHOR = "mdoodm"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 APP_REPO = "mdoodm/yt-dlp-gui"
 # Public half of the key that signs each release's SHA256SUMS.txt (ECDSA P-256, base64 DER, as in
 # release-key.pub.pem). Set by `./release.sh keygen`. While it is empty, updates are checked against
