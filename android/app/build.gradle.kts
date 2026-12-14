@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.mdoodm.ytdlpgui"
         minSdk = 29      // Android 10: MediaStore downloads need no storage permission
         targetSdk = 36   // Android 16. Android 17 runs it through compatibility behaviour; see android/README.md
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
     }
 
     // Release signing: your own key, never stored in the project. build.sh passes the keystore path and
@@ -67,4 +67,9 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.youtubedl.library)
     implementation(libs.youtubedl.ffmpeg)
+
+    // JVM unit tests for the pure option and history logic (./build.sh testDebugUnitTest).
+    // org.json is part of Android but only as stubs on the JVM, so the tests use the real library.
+    testImplementation(libs.junit)
+    testImplementation(libs.json)
 }

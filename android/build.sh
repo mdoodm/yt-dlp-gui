@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs Gradle inside a rootless Podman container.
 # Usage: ./build.sh assembleDebug
+#        ./build.sh testDebugUnitTest -> JVM unit tests (option building, history); reports in app/build/reports/tests
 #        ./build.sh assembleRelease  -> signs with ~/.android/ytdlpgui-release.jks if it exists (asks for the
 #                                       password) and prints the APK path, size, version and certificate SHA-256.
 #        ./build.sh --keygen         -> creates that keystore with keytool from the container (asks for a passphrase)
@@ -8,12 +9,20 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 IMAGE=docker.io/library/eclipse-temurin:21-jdk
-NAME=ytdlpgui-gradle
+NAME="${YTDLPGUI_CONTAINER:-ytdlpgui-gradle}"   # override to build two checkouts (e.g. git worktrees) at once
 SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
 KEYSTORE="${YTDLPGUI_KEYSTORE:-$HOME/.android/ytdlpgui-release.jks}"
 ALIAS="${YTDLPGUI_KS_ALIAS:-ytdlpgui}"
 if [[ "${1:-}" == "--stop" ]]; then podman rm -f "$NAME" >/dev/null 2>&1 || true; exit 0; fi
 mkdir -p "$HOME/.gradle" "$HOME/.android"
+# The container mounts one checkout at /work. If it is running for another checkout, don't build that one by mistake.
+if [[ "$(podman inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" == "true" ]]; then
+  SRC=$(podman inspect -f '{{range .Mounts}}{{if eq .Destination "/work"}}{{.Source}}{{end}}{{end}}' "$NAME")
+  if [[ "$(realpath "$SRC")" != "$(pwd -P)" ]]; then
+    echo "Container $NAME is running for $SRC. Run ./build.sh --stop there, or set YTDLPGUI_CONTAINER to another name." >&2
+    exit 1
+  fi
+fi
 if [[ "$(podman inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" != "true" ]]; then
   podman rm -f "$NAME" >/dev/null 2>&1 || true
   podman run -d --name "$NAME" \
