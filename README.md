@@ -129,7 +129,7 @@ assets/, docs/          banner and screenshots for this README
 
 ## License, credits and notices
 
-The app's own code is licensed under [GPL-3.0-or-later](LICENSE). The Android APK also includes a GPL-3.0 library and is distributed under the GPL-3.0 as a whole; the full list of components, licenses and source links is in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). What changed in each version is in the [changelog](CHANGELOG.md).
+Copyright (c) 2026 mdoodm. The app's own code is licensed under [GPL-3.0-or-later](LICENSE). The Android APK also includes a GPL-3.0 library and is distributed under the GPL-3.0 as a whole; the full list of components, licenses and source links is in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). What changed in each version is in the [changelog](CHANGELOG.md).
 
 YT-DLP GUI is written and maintained by [mdoodm](https://github.com/mdoodm). It is a front end for [yt-dlp](https://github.com/yt-dlp/yt-dlp), which does the actual downloading. Found a bug? [Open an issue](https://github.com/mdoodm/yt-dlp-gui/issues/new/choose).
 
