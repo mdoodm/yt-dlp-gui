@@ -5,7 +5,7 @@
   <developer id="io.github.mdoodm"><name>mdoodm</name></developer>
   <summary>Dark-themed front end for yt-dlp</summary>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>LicenseRef-proprietary</project_license>
+  <project_license>GPL-3.0-or-later</project_license>
   <description>
     <p>Paste links, pick options and download video or audio with yt-dlp. yt-dlp, ffmpeg and Deno are fetched from their official releases on the Setup tab and kept in the app's own data folder.</p>
   </description>

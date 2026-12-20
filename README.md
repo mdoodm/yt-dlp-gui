@@ -7,7 +7,7 @@ A friendly front end for [yt-dlp](https://github.com/yt-dlp/yt-dlp) on Windows, 
 <a href="https://github.com/mdoodm/yt-dlp-gui/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/mdoodm/yt-dlp-gui?label=release&color=5FD68D&labelColor=0E1218"></a>
 <img alt="Windows, Linux and Android" src="https://img.shields.io/badge/runs%20on-Windows%20%C2%B7%20Linux%20%C2%B7%20Android-E8EDF3?labelColor=0E1218">
 <a href="https://github.com/mdoodm/yt-dlp-gui/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/mdoodm/yt-dlp-gui/ci.yml?branch=main&label=tests&labelColor=0E1218"></a>
-<a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-E8EDF3?labelColor=0E1218"></a>
+<a href="LICENSE"><img alt="GPL-3.0-or-later license" src="https://img.shields.io/badge/license-GPL--3.0--or--later-E8EDF3?labelColor=0E1218"></a>
 
 **[Download the latest release](https://github.com/mdoodm/yt-dlp-gui/releases/latest)** or jump to [install](#install)
 
@@ -129,7 +129,7 @@ assets/, docs/          banner and screenshots for this README
 
 ## License, credits and notices
 
-The app's own code is [MIT](LICENSE). The Android APK includes a GPL-3.0 library, so it is distributed under the GPL-3.0 as a whole; the full list of components, licenses and source links is in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). What changed in each version is in the [changelog](CHANGELOG.md).
+The app's own code is licensed under [GPL-3.0-or-later](LICENSE). The Android APK also includes a GPL-3.0 library and is distributed under the GPL-3.0 as a whole; the full list of components, licenses and source links is in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). What changed in each version is in the [changelog](CHANGELOG.md).
 
 YT-DLP GUI is written and maintained by [mdoodm](https://github.com/mdoodm). It is a front end for [yt-dlp](https://github.com/yt-dlp/yt-dlp), which does the actual downloading. Found a bug? [Open an issue](https://github.com/mdoodm/yt-dlp-gui/issues/new/choose).
 

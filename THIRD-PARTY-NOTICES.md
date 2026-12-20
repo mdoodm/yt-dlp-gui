@@ -1,6 +1,6 @@
 # Third-party notices
 
-YT-DLP GUI's own code is MIT-licensed (see [LICENSE](LICENSE)). It is a front end: the components below do the work and keep their own licenses.
+YT-DLP GUI's own code is licensed under GPL-3.0-or-later (see [LICENSE](LICENSE)). It is a front end: the components below do the work and keep their own licenses.
 
 ## Desktop (Windows, Linux script, Flatpak)
 
