@@ -5,7 +5,6 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
-import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -24,21 +23,26 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.URL
 
-internal fun openFile(ctx: Context, u: String) {
+/** Said when a downloaded file was moved or deleted in a file manager. */
+internal const val FILE_GONE = "That file was moved or deleted."
+
+/** "Open with…": the system chooser for a downloaded file. Problems go to [onMessage] (a snackbar). */
+internal fun openFile(ctx: Context, u: String, onMessage: (String) -> Unit) {
     val uri = Uri.parse(u)
-    if (!fileExists(ctx, uri)) { Toast.makeText(ctx, "The file was moved or deleted", Toast.LENGTH_SHORT).show(); return }
-    runCatching {
-        ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, ctx.contentResolver.getType(uri))
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
-    }.onFailure { Toast.makeText(ctx, "No app can open this file", Toast.LENGTH_SHORT).show() }
+    if (!fileExists(ctx, uri)) { onMessage(FILE_GONE); return }
+    val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, ctx.contentResolver.getType(uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    runCatching { ctx.startActivity(Intent.createChooser(view, "Open with").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        .onFailure { onMessage("No app can open this file.") }
 }
 
-internal fun shareFile(ctx: Context, u: String, title: String?) {
+/** Shares a downloaded file through the system share sheet. Problems go to [onMessage]. */
+internal fun shareFile(ctx: Context, u: String, title: String?, onMessage: (String) -> Unit) {
     val uri = Uri.parse(u)
-    if (!fileExists(ctx, uri)) { Toast.makeText(ctx, "The file was moved or deleted", Toast.LENGTH_SHORT).show(); return }
+    if (!fileExists(ctx, uri)) { onMessage(FILE_GONE); return }
     val send = Intent(Intent.ACTION_SEND).setType(ctx.contentResolver.getType(uri) ?: "application/octet-stream")
         .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    ctx.startActivity(Intent.createChooser(send, title ?: "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    runCatching { ctx.startActivity(Intent.createChooser(send, title ?: "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        .onFailure { onMessage("No app can share this file.") }
 }
 
 private val thumbCache = android.util.LruCache<String, Bitmap>(40)

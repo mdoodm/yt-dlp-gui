@@ -181,6 +181,10 @@ class Prefs(ctx: Context) {
     var askOnShare: Boolean
         get() = sp.getBoolean("ask_on_share", true)
         set(v) = sp.edit().putBoolean("ask_on_share", v).apply()
+    /** Strip tracking parameters (si=, utm_ and the like, see [LinkClean]) from links before they are queued. */
+    var cleanLinks: Boolean
+        get() = sp.getBoolean("clean_links", true)
+        set(v) = sp.edit().putBoolean("clean_links", v).apply()
     /** The share sheet has already asked for the notification permission once, so it doesn't ask on every share. */
     var notifyAsked: Boolean
         get() = sp.getBoolean("notify_asked", false)
@@ -192,6 +196,17 @@ private val LINK = Regex("""https?://[^\s<>"']+""")
 /** Links in shared or pasted text, in order, without duplicates or trailing punctuation. Pure. */
 fun findLinks(text: String): List<String> =
     LINK.findAll(text).map { it.value.trimEnd('.', ',', ')') }.distinct().toList()
+
+/** One link to add: what goes in the queue, and whether tracking parameters were taken out of it. */
+data class NewLink(val url: String, val cleaned: Boolean)
+
+/** The links in [text] to add, without duplicates, cleaned of tracking parameters when [clean] is on. Pure. */
+fun linksToAdd(text: String, clean: Boolean): List<NewLink> =
+    findLinks(text).map { url -> if (clean) LinkClean.clean(url).let { NewLink(it.url, it.changed) } else NewLink(url, false) }
+        .distinctBy { it.url }
+
+/** What [Downloads.add] did: how many links it queued, and how many of those had tracking removed. */
+data class Added(val count: Int, val cleaned: Int)
 
 /** Rows taken out of the queue, with where they were, so Undo can put them back. */
 data class Removal(val entries: List<Pair<Int, Item>>) {
@@ -315,18 +330,20 @@ object Downloads {
     /** Tries to start yt-dlp again after it failed (the Queue strip's "Try again"). Does nothing otherwise. */
     fun restartEngine() { if (_engineState.value is EngineState.Failed) startEngine() }
 
-    fun links(text: String): List<String> = findLinks(text)
+    /** The links in [text] as they would be queued (cleaned when "Remove tracking from links" is on). */
+    fun links(text: String): List<String> = linksToAdd(text, prefs.cleanLinks).map { it.url }
 
-    fun add(text: String, choice: Choice = prefs.defaultChoice): Int {
+    /** Queues every link in [text] that isn't already waiting or running. The row, its title and yt-dlp get the cleaned link. */
+    fun add(text: String, choice: Choice = prefs.defaultChoice): Added {
         val waiting = _items.value.filter { it.state == State.QUEUED || it.state == State.RUNNING }.map { it.url }.toSet()
-        val fresh = links(text).filter { it !in waiting }
-        for (url in fresh) {
-            val item = Item(id = nextId++, url = url, choice = choice, seen = History.has(url))
+        val fresh = linksToAdd(text, prefs.cleanLinks).filter { it.url !in waiting }
+        for (link in fresh) {
+            val item = Item(id = nextId++, url = link.url, choice = choice, seen = History.has(link.url))
             _items.update { it + item }
-            scope.launch { fetchMeta(item.id, url) }
+            scope.launch { fetchMeta(item.id, link.url) }
         }
         save(); kick()
-        return fresh.size
+        return Added(fresh.size, fresh.count { it.cleaned })
     }
 
     /** Starts what can start; if yt-dlp had failed, new or retried rows try starting it again rather than failing at once. */
@@ -635,7 +652,8 @@ object Downloads {
                 val done = st == State.DONE
                 val failure = if (st == State.FAILED) o.optString("error").takeIf { it.isNotEmpty() && it != "null" }?.let { explainStored(it, kind) } else null
                 Item(
-                    id = o.getLong("id"), url = o.getString("url"),
+                    // Rows saved before link cleaning existed (or while it was off) lose their tracking parameters too.
+                    id = o.getLong("id"), url = o.getString("url").let { if (prefs.cleanLinks) cleanLink(it) else it },
                     title = o.optString("title").takeIf { it.isNotEmpty() && it != "null" },
                     thumb = o.optString("thumb").takeIf { it.isNotEmpty() && it != "null" },
                     state = if (done || st == State.FAILED) st else State.STOPPED,

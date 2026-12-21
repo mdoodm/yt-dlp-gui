@@ -46,6 +46,7 @@ import io.github.mdoodm.ytdlpgui.ui.Space
 import io.github.mdoodm.ytdlpgui.ui.SwitchRow
 import io.github.mdoodm.ytdlpgui.ui.TextKey
 import io.github.mdoodm.ytdlpgui.ui.TextSetting
+import io.github.mdoodm.ytdlpgui.ui.rememberNotifier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext

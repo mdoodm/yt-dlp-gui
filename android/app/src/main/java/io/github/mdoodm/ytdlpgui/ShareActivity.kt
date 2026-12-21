@@ -87,12 +87,14 @@ internal fun titleHint(subject: String?): String? {
 class ShareActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val text = intent?.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
+        val raw = intent?.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
+        // Tracking parameters come off before anything is shown, added or handed to the app.
+        val text = if (Downloads.prefs.cleanLinks) cleanLinks(raw) else raw
         val subject = intent?.getStringExtra(Intent.EXTRA_SUBJECT)
         if (!Downloads.prefs.askOnShare) {
             // "Ask for quality when sharing" is off: add with the default quality and go straight back.
             val choice = Downloads.prefs.defaultChoice
-            val n = Downloads.add(text, choice)
+            val n = Downloads.add(text, choice).count
             val msg = when {
                 n > 0 -> "Added: ${choice.label}"
                 findLinks(text).isEmpty() -> "That text has no link in it."
@@ -135,7 +137,7 @@ private fun ShareSheet(text: String, subject: String?, close: () -> Unit, openAp
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { dismiss() }
 
     fun download() {
-        added = Downloads.add(share.fresh.joinToString("\n"), choice)
+        added = Downloads.add(share.fresh.joinToString("\n"), choice).count
         val p = Downloads.prefs
         phase = if (Build.VERSION.SDK_INT >= 33 && p.notify && !p.notifyAsked && !DownloadService.canNotify(ctx)) Phase.AskNotify else Phase.Added
     }

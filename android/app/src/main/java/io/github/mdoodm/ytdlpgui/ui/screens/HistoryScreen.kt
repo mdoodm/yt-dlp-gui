@@ -52,11 +52,12 @@ import io.github.mdoodm.ytdlpgui.ui.Space
 import io.github.mdoodm.ytdlpgui.ui.TextKey
 import io.github.mdoodm.ytdlpgui.ui.Thumb
 import io.github.mdoodm.ytdlpgui.ui.appType
+import io.github.mdoodm.ytdlpgui.ui.FILE_GONE
 import io.github.mdoodm.ytdlpgui.ui.openFile
-import io.github.mdoodm.ytdlpgui.ui.screens.settings.Notifier
+import io.github.mdoodm.ytdlpgui.ui.Notifier
 import io.github.mdoodm.ytdlpgui.ui.screens.settings.largeFont
 import io.github.mdoodm.ytdlpgui.ui.screens.settings.listPadding
-import io.github.mdoodm.ytdlpgui.ui.screens.settings.rememberNotifier
+import io.github.mdoodm.ytdlpgui.ui.rememberNotifier
 import io.github.mdoodm.ytdlpgui.ui.shareFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -126,12 +127,12 @@ private fun HistoryRow(e: HistoryEntry, notifier: Notifier, onPlay: (HistoryEntr
         val r = History.remove(e.id)
         notifier.undo("Removed from history.") { r?.let(History::restore) }
     }
-    val gone = { notifier.message("That file was moved or deleted.", "Remove from history", remove) }
-    val open = { if (missing) gone() else openFile(ctx, e.uri) }
-    val share = { if (missing) gone() else shareFile(ctx, e.uri, e.title) }
+    val gone = { notifier.message(FILE_GONE, "Remove from history", onAction = remove) }
+    val open = { if (missing) gone() else openFile(ctx, e.uri) { notifier.message(it) } }
+    val share = { if (missing) gone() else shareFile(ctx, e.uri, e.title) { notifier.message(it) } }
     val again = {
-        val added = Downloads.add(e.url, Choice.decode(e.choice) ?: Downloads.prefs.defaultChoice) > 0
-        notifier.message(if (added) "Added to the queue." else "Already in the queue.", "View", onBack)
+        val added = Downloads.add(e.url, Choice.decode(e.choice) ?: Downloads.prefs.defaultChoice).count > 0
+        notifier.message(if (added) "Added to the queue." else "Already in the queue.", "View", onAction = onBack)
     }
     val (defaultLabel, default) = when {
         missing -> "Remove from history" to remove

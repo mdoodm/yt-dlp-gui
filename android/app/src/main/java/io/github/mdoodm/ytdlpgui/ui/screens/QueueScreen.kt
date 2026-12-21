@@ -5,7 +5,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
@@ -17,20 +16,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.calculateStartPadding
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -47,7 +39,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,9 +50,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -82,11 +71,14 @@ import io.github.mdoodm.ytdlpgui.Item
 import io.github.mdoodm.ytdlpgui.State
 import io.github.mdoodm.ytdlpgui.Wait
 import io.github.mdoodm.ytdlpgui.findLinks
+import io.github.mdoodm.ytdlpgui.trackingRemovedMessage
+import io.github.mdoodm.ytdlpgui.ui.Notifier
+import io.github.mdoodm.ytdlpgui.ui.rememberNotifier
+import io.github.mdoodm.ytdlpgui.ui.screens.settings.largeFont
+import io.github.mdoodm.ytdlpgui.ui.screens.settings.listPadding
 import io.github.mdoodm.ytdlpgui.ui.Actions
 import io.github.mdoodm.ytdlpgui.ui.EmptyState
-import io.github.mdoodm.ytdlpgui.ui.Feedback
 import io.github.mdoodm.ytdlpgui.ui.KeyRole
-import io.github.mdoodm.ytdlpgui.ui.LocalFeedback
 import io.github.mdoodm.ytdlpgui.ui.MenuAction
 import io.github.mdoodm.ytdlpgui.ui.Note
 import io.github.mdoodm.ytdlpgui.ui.OutlineKey
@@ -167,31 +159,6 @@ internal fun hostOf(url: String): String =
     Regex("""^https?://([^/?#:]+)""", RegexOption.IGNORE_CASE).find(url)?.groupValues?.get(1)?.lowercase()
         ?.removePrefix("www.")?.removePrefix("m.") ?: url
 
-// ---- feedback ----
-
-/** Snackbars through the shell's [LocalFeedback]; Toasts (without Undo) if no shell provides one. */
-private class QueueNotice(private val feedback: Feedback?, private val ctx: Context) {
-    fun message(text: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
-        if (feedback != null) feedback.message(text, actionLabel, onAction = onAction)
-        else Toast.makeText(ctx, text, Toast.LENGTH_SHORT).show()
-    }
-
-    fun undo(text: String, onUndo: () -> Unit) {
-        if (feedback != null) feedback.undo(text, onUndo = onUndo)
-        else Toast.makeText(ctx, text, Toast.LENGTH_SHORT).show()
-    }
-}
-
-@Composable
-private fun rememberNotice(): QueueNotice {
-    val ctx = LocalContext.current
-    // LocalFeedback has no default and throws when nothing provides it. The composition-local map is a Map at
-    // runtime, so check for a provider first; if that ever stops being true, trust the shell to provide one.
-    val provided = (currentComposer.currentCompositionLocalMap as? Map<*, *>)?.containsKey(LocalFeedback) ?: true
-    val feedback = if (provided) LocalFeedback.current else null
-    return remember(feedback, ctx) { QueueNotice(feedback, ctx) }
-}
-
 /** The composer's text and quality live outside the screen, so they survive switching tabs. */
 private object ComposerState {
     var text by mutableStateOf("")
@@ -212,7 +179,7 @@ internal fun DownloadsScreen(
     onOpenCookies: () -> Unit,
 ) {
     val ctx = LocalContext.current
-    val notice = rememberNotice()
+    val notice = rememberNotifier()
     val focus = LocalFocusManager.current
     val items by Downloads.items.collectAsState()
     val engine by Downloads.engineState.collectAsState()
@@ -226,11 +193,12 @@ internal fun DownloadsScreen(
 
     fun go() {
         val text = ComposerState.text
-        val n = Downloads.add(text, choice)
-        if (n == 0) {
+        val added = Downloads.add(text, choice)
+        if (added.count == 0) {
             notice.message(if (findLinks(text).isEmpty()) "That text has no link in it." else "Those links are already in the queue.")
             return
         }
+        if (added.cleaned > 0) notice.message(trackingRemovedMessage(added.cleaned))
         ComposerState.text = ""
         focus.clearFocus()
         if (Build.VERSION.SDK_INT >= 33 && Downloads.prefs.notify && !DownloadService.canNotify(ctx)) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -242,13 +210,9 @@ internal fun DownloadsScreen(
     }
 
     val groups = groupQueue(items)
-    val dir = LocalLayoutDirection.current
     LazyColumn(
-        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
-        contentPadding = PaddingValues(
-            start = padding.calculateStartPadding(dir) + Space.Screen, end = padding.calculateEndPadding(dir) + Space.Screen,
-            top = padding.calculateTopPadding() + Space.S, bottom = padding.calculateBottomPadding() + Space.L,
-        ),
+        Modifier.fillMaxSize(),
+        contentPadding = listPadding(padding, topExtra = Space.S),
         verticalArrangement = Arrangement.spacedBy(Space.CardGap),
     ) {
         item(key = "composer") {
@@ -356,7 +320,7 @@ private fun EngineStartingStrip() = Panel(accent = Status.Running.edge) {
 }
 
 @Composable
-private fun EngineFailedStrip(e: EngineState.Failed, notice: QueueNotice) {
+private fun EngineFailedStrip(e: EngineState.Failed, notice: Notifier) {
     val ctx = LocalContext.current
     Panel(Modifier.clearAndSetSemantics {
         contentDescription = listOfNotNull(e.error.title, e.error.detail).joinToString(" ")
@@ -375,7 +339,7 @@ private fun EngineFailedStrip(e: EngineState.Failed, notice: QueueNotice) {
     }
 }
 
-private fun copyDetails(ctx: Context, raw: String, notice: QueueNotice) {
+private fun copyDetails(ctx: Context, raw: String, notice: Notifier) {
     (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("yt-dlp error", raw))
     // Android 13+ confirms clipboard writes itself.
     if (Build.VERSION.SDK_INT < 33) notice.message("Details copied.")
@@ -419,7 +383,7 @@ private fun plainStatus(status: String) = when (status) {
 @Composable
 private fun QueueRow(
     item: Item, place: Int, modifier: Modifier,
-    onPlay: (Item) -> Unit, onOpenCookies: () -> Unit, notice: QueueNotice, onRemove: (Item) -> Unit,
+    onPlay: (Item) -> Unit, onOpenCookies: () -> Unit, notice: Notifier, onRemove: (Item) -> Unit,
 ) {
     val ctx = LocalContext.current
     val title = item.title ?: item.url
@@ -468,7 +432,7 @@ private fun QueueRow(
     val overflow = buildList {
         if (canPickQuality) add(MenuAction("Quality: ${item.choice.label}", { retryAfterPick = false; quality = true }))
         if (item.state == State.QUEUED && item.wait == Wait.WIFI) add(MenuAction("Download now on mobile data", { Downloads.downloadNowOnMobileData(item.id) }))
-        if (item.state == State.DONE && item.savedUri != null) add(MenuAction("Open with another app", { openFile(ctx, item.savedUri) }))
+        if (item.state == State.DONE && item.savedUri != null) add(MenuAction("Open with another app", { openFile(ctx, item.savedUri) { notice.message(it) } }))
         if (fix?.kind != FixKind.Remove) add(MenuAction("Remove", { onRemove(item) }, destructive = true))
     }
 
@@ -482,7 +446,7 @@ private fun QueueRow(
     val a11yState = listOfNotNull(stateLabel(item.state), body, item.choice.label, "already downloaded".takeIf { item.seen && item.state != State.DONE })
         .joinToString(", ")
 
-    val stacked = LocalDensity.current.fontScale >= 1.5f
+    val stacked = largeFont()
     Panel(
         modifier.clearAndSetSemantics {
             contentDescription = title

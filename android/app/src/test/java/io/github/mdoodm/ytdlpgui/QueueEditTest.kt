@@ -58,3 +58,39 @@ class FindLinksTest {
         assertTrue(findLinks("no links here, just youtube.com").isEmpty())
     }
 }
+
+class LinksToAddTest {
+    private val text = "Watch https://youtu.be/dQw4w9WgXcQ?si=AbC and https://vimeo.com/5?fbclid=x, also https://example.com/a"
+
+    @Test fun cleansEachLinkWhenOn() {
+        assertEquals(
+            listOf(NewLink("https://youtu.be/dQw4w9WgXcQ", true), NewLink("https://vimeo.com/5", true), NewLink("https://example.com/a", false)),
+            linksToAdd(text, clean = true),
+        )
+    }
+
+    @Test fun leavesLinksUntouchedWhenOff() {
+        assertEquals(
+            listOf(NewLink("https://youtu.be/dQw4w9WgXcQ?si=AbC", false), NewLink("https://vimeo.com/5?fbclid=x", false), NewLink("https://example.com/a", false)),
+            linksToAdd(text, clean = false),
+        )
+    }
+
+    @Test fun linksThatOnlyDifferInTrackingAreAddedOnce() {
+        val two = "https://youtu.be/dQw4w9WgXcQ?si=A https://youtu.be/dQw4w9WgXcQ?si=B"
+        assertEquals(listOf("https://youtu.be/dQw4w9WgXcQ"), linksToAdd(two, clean = true).map { it.url })
+        assertEquals(2, linksToAdd(two, clean = false).size)
+    }
+
+    @Test fun snackbarText() {
+        assertEquals("Removed tracking from 1 link.", trackingRemovedMessage(1))
+        assertEquals("Removed tracking from 3 links.", trackingRemovedMessage(3))
+    }
+
+    @Test fun downloadedBeforeIgnoresTracking() {
+        // Not a video link, so only cleaning makes these match.
+        assertEquals(linkKey("https://www.youtube.com/playlist?list=PL1&si=A"), linkKey("https://youtube.com/playlist?list=PL1&si=B"))
+        assertEquals(linkKey("https://example.com/v/1?utm_source=x"), linkKey("https://example.com/v/1"))
+        assertTrue(linkKey("https://example.com/v/1?id=1") != linkKey("https://example.com/v/1?id=2"))
+    }
+}

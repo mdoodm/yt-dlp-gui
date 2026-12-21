@@ -1,5 +1,7 @@
 package io.github.mdoodm.ytdlpgui.ui
 
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.border
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
@@ -14,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -25,9 +28,11 @@ import kotlinx.coroutines.launch
  * Wiring (the shell does this once):
  *   AppTheme { ProvideFeedback { Scaffold(snackbarHost = { FeedbackHost() }) { ... } } }
  * Use (any screen):
- *   val feedback = LocalFeedback.current
- *   feedback.message("That text has no link in it.")
- *   feedback.undo("Removed.") { Downloads.restore(copy) }
+ *   val notifier = rememberNotifier()
+ *   notifier.message("That text has no link in it.")
+ *   notifier.undo("Removed.") { Downloads.restore(copy) }
+ * Outside the shell (previews, ShareActivity) nothing provides [LocalFeedback], and [rememberNotifier] falls back to
+ * a Toast.
  */
 
 /** Shows snackbars from click handlers without each screen managing a coroutine scope. */
@@ -46,8 +51,32 @@ class Feedback(val host: SnackbarHostState, private val scope: CoroutineScope) {
     }
 }
 
-/** The shared feedback channel. Provided by [ProvideFeedback]; reading it outside one is a programming error. */
-val LocalFeedback = staticCompositionLocalOf<Feedback> { error("No Feedback provided: wrap the UI in ProvideFeedback { }") }
+/** The shared feedback channel, provided by [ProvideFeedback]; null outside one. Screens use [rememberNotifier]. */
+val LocalFeedback = staticCompositionLocalOf<Feedback?> { null }
+
+/**
+ * Feedback for a screen: snackbars through [LocalFeedback] when the shell provides it, otherwise a Toast (an action
+ * or Undo can't be offered on a Toast, so it becomes a plain message).
+ */
+@Stable
+class Notifier(private val feedback: Feedback?, private val ctx: Context) {
+    fun message(text: String, actionLabel: String? = null, long: Boolean = false, onAction: (() -> Unit)? = null) {
+        if (feedback != null) feedback.message(text, actionLabel, long, onAction)
+        else Toast.makeText(ctx, text, if (long || actionLabel != null) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
+    }
+
+    fun undo(text: String = "Removed.", actionLabel: String = "Undo", onUndo: () -> Unit) {
+        if (feedback != null) feedback.undo(text, actionLabel, onUndo) else Toast.makeText(ctx, text, Toast.LENGTH_SHORT).show()
+    }
+}
+
+/** The [Notifier] for the current composition. */
+@Composable
+fun rememberNotifier(): Notifier {
+    val feedback = LocalFeedback.current
+    val ctx = LocalContext.current
+    return remember(feedback, ctx) { Notifier(feedback, ctx) }
+}
 
 /** Provides one [SnackbarHostState] and [Feedback] to everything inside. */
 @Composable
@@ -59,7 +88,7 @@ fun ProvideFeedback(host: SnackbarHostState = remember { SnackbarHostState() }, 
 
 /** The snackbar host, styled for the app: Raised2 with a Line edge, Ink text (13.91:1), Signal action (6.79:1). */
 @Composable
-fun FeedbackHost(modifier: Modifier = Modifier, host: SnackbarHostState = LocalFeedback.current.host) =
+fun FeedbackHost(modifier: Modifier = Modifier, host: SnackbarHostState = checkNotNull(LocalFeedback.current) { "FeedbackHost needs ProvideFeedback" }.host) =
     SnackbarHost(host, modifier) { data ->
         Snackbar(
             data,

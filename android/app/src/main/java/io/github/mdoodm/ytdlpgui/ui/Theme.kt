@@ -67,25 +67,6 @@ object Palette {
     val SignalOnInk = Color(0xFF2F5FA8)
 }
 
-/**
- * Old colour names. Each maps to its redesign token, so the screens still compile and already get the new look.
- * Remove after the screens move to [Palette], `MaterialTheme.colorScheme` and the kit. Only the members are
- * deprecated (not the object too), so each old use raises one warning instead of two.
- */
-object Term {
-    @Deprecated("Use Palette.Ground", ReplaceWith("Palette.Ground")) val Black = Palette.Ground
-    @Deprecated("Use Palette.Raised", ReplaceWith("Palette.Raised")) val Panel = Palette.Raised
-    @Deprecated("Use Palette.Raised2", ReplaceWith("Palette.Raised2")) val PanelHigh = Palette.Raised2
-    /** Was #222A36 and used for borders, which failed 3:1. Every current use is a boundary or the queued edge, so it maps to Line. */
-    @Deprecated("Use Palette.Line for boundaries or Palette.Rule for decorative dividers", ReplaceWith("Palette.Line")) val Rule = Palette.Line
-    @Deprecated("Use Palette.Ink2", ReplaceWith("Palette.Ink2")) val Dim = Palette.Ink2
-    @Deprecated("Use Palette.Signal", ReplaceWith("Palette.Signal")) val Blue = Palette.Signal
-    @Deprecated("Use Palette.Done", ReplaceWith("Palette.Done")) val Green = Palette.Done
-    @Deprecated("Use Palette.Hold", ReplaceWith("Palette.Hold")) val Yellow = Palette.Hold
-    @Deprecated("Use Palette.Fail", ReplaceWith("Palette.Fail")) val Red = Palette.Fail
-    @Deprecated("Use Palette.Ink", ReplaceWith("Palette.Ink")) val White = Palette.Ink
-}
-
 /** Spacing on a 4 dp base. */
 object Space {
     val XS = 4.dp
@@ -117,13 +98,6 @@ object Corners {
 
 /** IBM Plex Mono. Used in exactly two kinds of place: the live readout and version strings, via [AppType]. */
 val PlexMono = FontFamily(Font(R.font.plex_mono_regular, FontWeight.Normal), Font(R.font.plex_mono_medium, FontWeight.Medium))
-
-@Deprecated("Use MaterialTheme.appType.readout or .version instead of setting the font at call sites", ReplaceWith("PlexMono"))
-val DataMono = PlexMono
-
-/** Old button shape. */
-@Deprecated("Use MaterialTheme.shapes.medium (Corners.Medium)", ReplaceWith("Corners.Medium"))
-val KeyShape = Corners.Medium
 
 /** App styles outside the Material type scale. Read them with `MaterialTheme.appType`. */
 @Immutable

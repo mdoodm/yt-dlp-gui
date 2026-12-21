@@ -164,3 +164,6 @@ fun cleanLinks(text: String): String = LinkClean.cleanText(text).text
 
 /** True when cleaning changed something, for messages such as "Removed tracking from 1 link". */
 fun trackersRemoved(before: String, after: String): Boolean = before != after
+
+/** The Queue's snackbar after adding: "Removed tracking from 1 link." / "Removed tracking from 3 links." */
+fun trackingRemovedMessage(links: Int): String = if (links == 1) "Removed tracking from 1 link." else "Removed tracking from $links links."

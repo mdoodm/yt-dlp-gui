@@ -65,23 +65,25 @@ import io.github.mdoodm.ytdlpgui.ui.screens.settings.SubScreenHeader
 import io.github.mdoodm.ytdlpgui.ui.screens.settings.SubtitlesSettings
 import io.github.mdoodm.ytdlpgui.ui.screens.settings.TopRow
 import io.github.mdoodm.ytdlpgui.ui.screens.settings.listPadding
-import io.github.mdoodm.ytdlpgui.ui.screens.settings.rememberNotifier
+import io.github.mdoodm.ytdlpgui.ui.rememberNotifier
 import kotlinx.coroutines.delay
 
 /**
  * The Settings tab: four groups plus Advanced at the top level, each detailed area on its own sub-screen.
- * Back from a sub-screen returns to the top level (handled here); back from the top level is the shell's.
+ * Back from a sub-screen returns to the top level (handled here); back from the top level is the shell's (to the
+ * Queue, with the predictive-back preview).
  *
- * [onBack] returns to the Queue; nothing here calls it yet. [openSection] opens a sub-screen directly (the Queue's
- * "Import cookies" passes [SettingsSection.Cookies]); a new value opens that section again.
+ * [openSection] opens a sub-screen directly (the Queue's "Import cookies" passes [SettingsSection.Cookies]), and
+ * [onSectionOpened] then tells the caller to clear its request, so it is applied once.
  */
 @Composable
-internal fun SettingsScreen(padding: PaddingValues, @Suppress("UNUSED_PARAMETER") onBack: () -> Unit, openSection: SettingsSection? = null) {
+internal fun SettingsScreen(padding: PaddingValues, openSection: SettingsSection? = null, onSectionOpened: () -> Unit = {}) {
     var section by rememberSaveable { mutableStateOf(openSection) }
-    LaunchedEffect(openSection) { if (openSection != null) section = openSection }
+    LaunchedEffect(openSection) { if (openSection != null) { section = openSection; onSectionOpened() } }
     BackHandler(enabled = section != null) { section = null }
     // Bumped by "Reset download options" so every remembered value is read again from the prefs.
     var generation by remember { mutableIntStateOf(0) }
+    // Saveable, so the top level keeps its scroll position across sub-screens, tab switches and screen off/on.
     val top = rememberLazyListState()
     key(generation) {
         val s = section
@@ -115,10 +117,11 @@ private fun SubScreen(padding: PaddingValues, section: SettingsSection, onBack: 
 @Composable
 private fun batteryOptimised(): Boolean {
     val ctx = LocalContext.current
-    var optimised by remember { mutableStateOf(false) }
+    fun read(): Boolean { val pm = ctx.getSystemService(PowerManager::class.java); return pm != null && !pm.isIgnoringBatteryOptimizations(ctx.packageName) }
+    // Read at once too, so the row doesn't pop in after the first frame and shift the list.
+    var optimised by remember { mutableStateOf(read()) }
     LifecycleResumeEffect(ctx) {
-        val pm = ctx.getSystemService(PowerManager::class.java)
-        optimised = pm != null && !pm.isIgnoringBatteryOptimizations(ctx.packageName)
+        optimised = read()
         onPauseOrDispose { }
     }
     return optimised
@@ -132,6 +135,8 @@ private fun TopLevel(padding: PaddingValues, state: androidx.compose.foundation.
     var parallel by remember { mutableIntStateOf(p.parallel) }
     var wifi by remember { mutableStateOf(p.wifiOnly) }
     var notify by remember { mutableStateOf(p.notify) }
+    var askOnShare by remember { mutableStateOf(p.askOnShare) }
+    var cleanLinks by remember { mutableStateOf(p.cleanLinks) }
     var auto by remember { mutableStateOf(p.autoUpdate) }
     val showBackground = batteryOptimised()
 
@@ -154,6 +159,14 @@ private fun TopLevel(padding: PaddingValues, state: androidx.compose.foundation.
                                 SwitchRow("Wi-Fi only", wifi, { wifi = it; Downloads.setWifiOnly(it) }, "Wait for Wi-Fi or another unmetered network.")
                             }
                             TopRow.Notify -> Column(RowInset) { SwitchRow("Notify when downloads finish", notify, { notify = it; p.notify = it }) }
+                            TopRow.AskOnShare -> Column(RowInset) {
+                                SwitchRow("Ask for quality when sharing", askOnShare, { askOnShare = it; p.askOnShare = it },
+                                    "When off, shared links are added at the default quality.")
+                            }
+                            TopRow.CleanLinks -> Column(RowInset) {
+                                SwitchRow("Remove tracking from links", cleanLinks, { cleanLinks = it; p.cleanLinks = it },
+                                    "Strips si=, utm_ and similar from links before downloading.")
+                            }
                             TopRow.Subtitles -> NavRow("Subtitles", SettingsModel.subtitles(p.subs, p.autoSubs, p.subLangs), { open(SettingsSection.Subtitles) })
                             TopRow.SponsorBlock -> NavRow("SponsorBlock", SettingsModel.sponsorBlock(p.sponsor, p.sponsorCats), { open(SettingsSection.SponsorBlock) })
                             TopRow.Embed -> NavRow("Embed in file", SettingsModel.embed(p.embedMetadata, p.embedThumbnail), { open(SettingsSection.Embed) })

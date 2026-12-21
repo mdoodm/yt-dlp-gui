@@ -97,6 +97,7 @@ import io.github.mdoodm.ytdlpgui.Updater
 import io.github.mdoodm.ytdlpgui.ui.screens.DownloadsScreen
 import io.github.mdoodm.ytdlpgui.ui.screens.HistoryScreen
 import io.github.mdoodm.ytdlpgui.ui.screens.SettingsScreen
+import io.github.mdoodm.ytdlpgui.ui.screens.settings.SettingsSection
 import kotlin.coroutines.cancellation.CancellationException
 
 /*
@@ -115,16 +116,19 @@ import kotlin.coroutines.cancellation.CancellationException
  * Settings returns to the Queue (and the system previews it), back from the Queue leaves the app, and each tab keeps
  * its saved state (typed text, scroll position) across tab switches, rotation and process death.
  *
- * The screens talk back only through callbacks: `onPlay`, `onOpenCookies` (see [openCookies]) and `onBack`.
+ * The screens talk back only through callbacks: `onPlay`, `onOpenCookies` (see [ShellActions.openCookies]) and `onBack`.
  */
 
-/** The bars and cut-outs, without the keyboard (safeDrawing includes the IME, which the bars must not grow by). */
-private val Bars: WindowInsets @Composable get() = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+/**
+ * The bars and cut-outs, without the keyboard (safeDrawing includes the IME, which the bars must not grow by).
+ * Also keeps the player's controls clear of them.
+ */
+internal val Bars: WindowInsets @Composable get() = WindowInsets.systemBars.union(WindowInsets.displayCutout)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun Root(shared: MutableState<String?>, inPip: State<Boolean>) = ProvideFeedback {
-    val feedback = LocalFeedback.current
+    val feedback = rememberNotifier()
     val activity = LocalContext.current as MainActivity
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
@@ -148,10 +152,11 @@ internal fun Root(shared: MutableState<String?>, inPip: State<Boolean>) = Provid
     LaunchedEffect(controller, now.loaded) { if (controller != null && !now.loaded) { playerOpen = false; fullscreen = false } }
     // A link shared in: show the Queue, which adds it.
     LaunchedEffect(shared.value) { if (shared.value != null) { nav.goTo(Tab.Queue); playerOpen = false; fullscreen = false } }
-    // A check the person asked for that found nothing new: a neutral snackbar, never the failure banner.
-    LaunchedEffect(status) { upToDateMessage(status)?.let { feedback.message(it) } }
+    // A Settings sub-screen asked for by another tab (the Queue's "Import cookies"). Held until Settings opens it, then
+    // cleared, so opening Settings from the tab later shows the top level.
+    val settingsRequest = remember { mutableStateOf<SettingsSection?>(null) }
 
-    val actions = remember(nav, activity, feedback) { ShellActions(nav, activity, feedback) { playerOpen = true } }
+    val actions = remember(nav, activity, feedback) { ShellActions(nav, activity, feedback, settingsRequest) { playerOpen = true } }
     val scroll = TopAppBarDefaults.enterAlwaysScrollBehavior()
     // Each tab starts with the app bar shown.
     LaunchedEffect(tab) { scroll.state.heightOffset = 0f; scroll.state.contentOffset = 0f }
@@ -201,7 +206,10 @@ internal fun Root(shared: MutableState<String?>, inPip: State<Boolean>) = Provid
                     TabPane(pad.value) { p -> HistoryScreen(p, onPlay = actions::play, onBack = actions::backToQueue) }
                 }
                 composable(Tab.Settings.route) {
-                    TabPane(pad.value) { p -> SettingsScreen(p, onBack = actions::backToQueue) }
+                    TabPane(pad.value) { p ->
+                        SettingsScreen(p, openSection = settingsRequest.value,
+                            onSectionOpened = { settingsRequest.value = null })
+                    }
                 }
             }
         }
@@ -261,7 +269,8 @@ private fun NavHostController.goTo(t: Tab) {
 private class ShellActions(
     private val nav: NavHostController,
     private val activity: MainActivity,
-    private val feedback: Feedback,
+    private val feedback: Notifier,
+    private val settingsRequest: MutableState<SettingsSection?>,
     private val openPlayer: () -> Unit,
 ) {
     /** Video opens the full player; audio keeps playing in the mini-player so the list stays usable. */
@@ -273,11 +282,11 @@ private class ShellActions(
         if (e != null) play(e) else feedback.message("That download isn't in History any more.")
     }
 
-    /**
-     * The one place the Queue's "set up cookies" link is routed. It opens Settings; point it at the Cookies section
-     * here once Settings has sub-routes ("settings/cookies").
-     */
-    fun openCookies() = nav.goTo(Tab.Settings)
+    /** The Queue's "Import cookies": Settings, straight to its Cookies sub-screen. Back returns to the top level, then the Queue. */
+    fun openCookies() {
+        settingsRequest.value = SettingsSection.Cookies
+        nav.goTo(Tab.Settings)
+    }
 
     fun backToQueue() = nav.goTo(Tab.Queue)
 }
@@ -367,7 +376,7 @@ private fun Wordmark(busy: Boolean) {
 private fun UpdateBannerSlot(s: UpdateState) {
     val b = updateBanner(s) ?: return
     val ctx = LocalContext.current
-    val feedback = LocalFeedback.current
+    val feedback = rememberNotifier()
     Panel(Modifier.windowInsetsPadding(Bars.only(WindowInsetsSides.Horizontal)).padding(horizontal = Space.Screen).padding(bottom = Space.S),
         accent = if (b.failed) Status.Fail.edge else Status.Running.edge) {
         Text(b.message, style = MaterialTheme.typography.bodyMedium, color = Palette.Ink)

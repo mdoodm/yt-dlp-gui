@@ -190,10 +190,11 @@ object Args {
 /**
  * A comparable key for a link, so "already downloaded" spots the same video behind different URL shapes:
  * YouTube watch, youtu.be, shorts, music and mobile links reduce to the video ID; other links lose the scheme,
- * "www."/"m." and trailing slashes.
+ * "www."/"m." and trailing slashes. Tracking parameters are ignored ([cleanLink]), whatever the setting, so a link
+ * shared with `?si=A` matches the same link shared later with `?si=B`.
  */
 fun linkKey(url: String): String {
-    val u = url.trim()
+    val u = cleanLink(url.trim())
     val yt = Regex("""^https?://(?:www\.|m\.|music\.)?(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|live/|embed/)|youtu\.be/)([A-Za-z0-9_-]{11})""")
     yt.find(u)?.let { return "youtube:" + it.groupValues[1] }
     val rest = u.replace(Regex("""^https?://"""), "").replace(Regex("""^(?i)(www\.|m\.)"""), "").substringBefore('#').trimEnd('/')
