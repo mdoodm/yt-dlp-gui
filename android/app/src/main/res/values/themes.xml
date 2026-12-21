@@ -7,8 +7,8 @@
     </style>
 
     <!--
-        Launch theme (core-splashscreen). Not used yet: to adopt it, set android:theme="@style/Theme.YtDlpGui.Starting"
-        on MainActivity in the manifest and call installSplashScreen() in MainActivity.onCreate before super.onCreate.
+        Launch theme (core-splashscreen): MainActivity starts in it (android:theme in the manifest), and
+        installSplashScreen() in MainActivity.onCreate swaps in Theme.YtDlpGui before super.onCreate.
         The splash is plain black with the app glyph, matching the first frame (no branding moment).
     -->
     <style name="Theme.YtDlpGui.Starting" parent="Theme.SplashScreen">

@@ -168,18 +168,8 @@ enum class KeyRole(val color: Color) {
 /** Unbezelled text button. Put 16 dp between neighbours (`Actions(spacing = Space.L)`) or move them into an [OverflowMenu]. */
 @Composable
 fun TextKey(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, role: KeyRole = KeyRole.Primary, enabled: Boolean = true) =
-    TextKeyImpl(text, onClick, modifier, role.color, enabled)
-
-@Deprecated("Pass role = KeyRole.Neutral / Destructive / Primary instead of a colour",
-    ReplaceWith("TextKey(text, onClick, modifier, role = KeyRole.Neutral)"))
-@Composable
-fun TextKey(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, color: Color) =
-    TextKeyImpl(text, onClick, modifier, color, true)
-
-@Composable
-private fun TextKeyImpl(text: String, onClick: () -> Unit, modifier: Modifier, color: Color, enabled: Boolean) =
     TextButton(onClick, modifier, enabled = enabled, shape = MaterialTheme.shapes.medium,
-        colors = ButtonDefaults.textButtonColors(contentColor = color, disabledContentColor = Palette.Ink2)) {
+        colors = ButtonDefaults.textButtonColors(contentColor = role.color, disabledContentColor = Palette.Ink2)) {
         Text(text, style = MaterialTheme.typography.labelLarge)
     }
 

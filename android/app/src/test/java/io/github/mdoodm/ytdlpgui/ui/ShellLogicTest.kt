@@ -76,13 +76,6 @@ class UpdateBannerTest {
         assertEquals("Could not check for updates: timeout", b.message)
     }
 
-    @Test fun upToDateSnackbarOnlyForManualChecks() {
-        assertEquals("You're up to date (1.2.0).", upToDateMessage(UpdateState.UpToDate("1.2.0", 1L, manual = true)))
-        assertNull(upToDateMessage(UpdateState.UpToDate("1.2.0", 1L, manual = false)))
-        assertNull(upToDateMessage(UpdateState.Available(rel)))
-        assertNull(upToDateMessage(UpdateState.Failed("x")))
-    }
-
     private fun <T> assertNotNullAndGet(v: T?): T { assertNotNull(v); return v!! }
 }
 

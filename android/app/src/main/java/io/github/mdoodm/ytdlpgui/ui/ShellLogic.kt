@@ -57,10 +57,6 @@ internal fun updateBanner(s: UpdateState): UpdateBanner? = when (s) {
     is UpdateState.UpToDate, UpdateState.Idle, UpdateState.Checking -> null
 }
 
-/** The one-off snackbar for a check the person asked for that found nothing new; null otherwise. */
-internal fun upToDateMessage(s: UpdateState): String? =
-    if (s is UpdateState.UpToDate && s.manual) "You're up to date (${s.version})." else null
-
 /** The full player while a predictive back gesture collapses it: [progress] 0..1 from the system. */
 internal object CollapseMotion {
     /** Shrinks to 90 % at the end of the gesture, as the review specifies. */

@@ -12,6 +12,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import android.content.Context
 import android.content.Intent
@@ -58,17 +59,32 @@ class MainActivity : ComponentActivity() {
         take(intent)
         ContextCompat.registerReceiver(this, pipActions, IntentFilter().apply { addAction(ACTION_PIP_TOGGLE); addAction(ACTION_PIP_NEXT) },
             ContextCompat.RECEIVER_NOT_EXPORTED)
-        addOnPictureInPictureModeChangedListener { inPip.value = it.isInPictureInPictureMode }
+        addOnPictureInPictureModeChangedListener {
+            inPip.value = it.isInPictureInPictureMode
+            // Left picture-in-picture while stopped: the window was closed, not expanded. Stop the video it showed
+            // (nothing is left on screen to control it) and let go of the controller.
+            if (!it.isInPictureInPictureMode && lifecycle.currentState == Lifecycle.State.CREATED) {
+                Playback.controller.value?.pause()
+                Playback.release()
+            }
+        }
         lifecycleScope.launch { Playback.now.collect { updatePip(it) } }
         setContent { AppTheme { Root(shared, inPip) } }
     }
 
-    override fun onStart() { super.onStart(); Playback.connect(this) }
+    override fun onStart() {
+        super.onStart()
+        Playback.connect(this)
+        // Downloads that couldn't start while the app was in the background (Android 12+ refuses the service) start now.
+        Downloads.onForeground()
+        // Opening the app is seeing the finished downloads; the next notification counts from zero.
+        DownloadService.finishedSeen(this)
+    }
 
     // Releasing the controller never stops playback: the service keeps playing in the background.
     override fun onStop() { super.onStop(); if (!isInPictureInPictureMode) Playback.release() }
 
-    override fun onDestroy() { unregisterReceiver(pipActions); super.onDestroy() }
+    override fun onDestroy() { unregisterReceiver(pipActions); Playback.release(); super.onDestroy() }
 
     /** Android 10 and 11 have no auto-enter, so go to picture-in-picture when the person leaves the app. */
     override fun onUserLeaveHint() {

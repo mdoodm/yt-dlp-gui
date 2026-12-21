@@ -19,7 +19,7 @@ enum class SettingsSection(val title: String) {
 }
 
 /** One row on the Settings top level. */
-enum class TopRow { Quality, Parallel, WifiOnly, Notify, Subtitles, SponsorBlock, Embed, Cookies, Background, YtDlp, YtDlpAuto, App, AppUpdates, Advanced }
+enum class TopRow { Quality, Parallel, WifiOnly, Notify, AskOnShare, CleanLinks, Subtitles, SponsorBlock, Embed, Cookies, Background, YtDlp, YtDlpAuto, App, AppUpdates, Advanced }
 
 /** A titled group of top-level rows (title null for the ungrouped Advanced row). */
 data class RowGroup(val title: String?, val rows: List<TopRow>)
@@ -27,7 +27,7 @@ data class RowGroup(val title: String?, val rows: List<TopRow>)
 object SettingsModel {
     /** The top level: four groups plus Advanced. [showBackground] is true while the app is battery-optimised. */
     fun groups(showBackground: Boolean): List<RowGroup> = listOf(
-        RowGroup("Downloads", listOf(TopRow.Quality, TopRow.Parallel, TopRow.WifiOnly, TopRow.Notify)),
+        RowGroup("Downloads", listOf(TopRow.Quality, TopRow.Parallel, TopRow.WifiOnly, TopRow.Notify, TopRow.AskOnShare, TopRow.CleanLinks)),
         RowGroup("Extras", listOf(TopRow.Subtitles, TopRow.SponsorBlock, TopRow.Embed)),
         RowGroup("Access", listOfNotNull(TopRow.Cookies, TopRow.Background.takeIf { showBackground })),
         RowGroup("About", listOf(TopRow.YtDlp, TopRow.YtDlpAuto, TopRow.App, TopRow.AppUpdates)),

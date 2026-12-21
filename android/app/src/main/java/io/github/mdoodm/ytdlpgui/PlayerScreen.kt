@@ -1,6 +1,5 @@
 package io.github.mdoodm.ytdlpgui
 
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -17,20 +16,15 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -91,6 +85,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import io.github.mdoodm.ytdlpgui.ui.Actions
+import io.github.mdoodm.ytdlpgui.ui.Bars
 import io.github.mdoodm.ytdlpgui.ui.IconKey
 import io.github.mdoodm.ytdlpgui.ui.MenuAction
 import io.github.mdoodm.ytdlpgui.ui.OptionChip
@@ -100,6 +95,7 @@ import io.github.mdoodm.ytdlpgui.ui.Space
 import io.github.mdoodm.ytdlpgui.ui.appType
 import io.github.mdoodm.ytdlpgui.ui.keepScreenOn
 import io.github.mdoodm.ytdlpgui.ui.pathIcon
+import io.github.mdoodm.ytdlpgui.ui.openFile
 import io.github.mdoodm.ytdlpgui.ui.shareFile
 import io.github.mdoodm.ytdlpgui.ui.thumbBitmap
 import kotlinx.coroutines.delay
@@ -111,9 +107,6 @@ private val PipIcon: ImageVector by lazy {
 private val FullscreenIcon: ImageVector by lazy {
     pathIcon("Fullscreen", "M7,14H5v5h5v-2H7v-3zM5,10h2V7h3V5H5v5zM17,17h-3v2h5v-5h-2v3zM14,5v2h3v3h2V5h-5z")
 }
-
-/** Controls stay clear of the bars and cut-outs; the keyboard never shows over the player, so it is left out. */
-private val Safe: WindowInsets @Composable get() = WindowInsets.systemBars.union(WindowInsets.displayCutout)
 
 /** Current position of [player], polled while the composable is on screen. */
 @Composable
@@ -263,15 +256,15 @@ fun PlayerScreen(onCollapse: () -> Unit, onPip: () -> Unit, onFullscreen: () -> 
     val history by History.entries.collectAsState()
     val entry = history.firstOrNull { it.id == now.id }
     val title = now.title.ifBlank { "this item" }
-    Column(Modifier.fillMaxSize().background(Palette.Ground).windowInsetsPadding(Safe).verticalScroll(rememberScrollState())) {
+    Column(Modifier.fillMaxSize().background(Palette.Ground).windowInsetsPadding(Bars).verticalScroll(rememberScrollState())) {
         Row(Modifier.fillMaxWidth().padding(horizontal = Space.XS), verticalAlignment = Alignment.CenterVertically) {
             IconKey(Icons.Filled.KeyboardArrowDown, "Collapse player", onCollapse, tint = Palette.Ink)
             Spacer(Modifier.weight(1f))
             if (now.video) IconKey(PipIcon, "Picture in picture", onPip, tint = Palette.Ink)
             OverflowMenu(
                 listOf(
-                    MenuAction("Share", { entry?.let { e -> if (gone(ctx, e)) onMessage(GONE) else shareFile(ctx, e.uri, e.title) } }, enabled = entry != null),
-                    MenuAction("Open with…", { entry?.let { e -> openWith(ctx, e, onMessage) } }, enabled = entry != null),
+                    MenuAction("Share", { entry?.let { e -> shareFile(ctx, e.uri, e.title, onMessage) } }, enabled = entry != null),
+                    MenuAction("Open with…", { entry?.let { e -> openFile(ctx, e.uri, onMessage) } }, enabled = entry != null),
                     MenuAction("Close player", { Playback.close() }),
                 ),
                 contentDescription = "More for $title",
@@ -300,18 +293,6 @@ fun PlayerScreen(onCollapse: () -> Unit, onPip: () -> Unit, onFullscreen: () -> 
             }
         }
     }
-}
-
-private const val GONE = "That file was moved or deleted."
-
-private fun gone(ctx: android.content.Context, e: HistoryEntry) = !fileExists(ctx, Uri.parse(e.uri))
-
-private fun openWith(ctx: android.content.Context, e: HistoryEntry, onMessage: (String) -> Unit) {
-    if (gone(ctx, e)) { onMessage(GONE); return }
-    val uri = Uri.parse(e.uri)
-    val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, ctx.contentResolver.getType(uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    runCatching { ctx.startActivity(Intent.createChooser(view, "Open with").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-        .onFailure { onMessage("No app can open this file.") }
 }
 
 /** True while TalkBack (touch exploration) is on, kept current. Controls never auto-hide while it is. */
@@ -348,7 +329,7 @@ fun FullscreenPlayer(onExit: () -> Unit) {
 
 @Composable
 private fun BoxScope.Overlay(now: NowPlaying, player: Player?, onExit: () -> Unit) {
-    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Palette.Ground.copy(alpha = 0.6f)).windowInsetsPadding(Safe)
+    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Palette.Ground.copy(alpha = 0.6f)).windowInsetsPadding(Bars)
         .padding(horizontal = Space.L, vertical = Space.S)) {
         Text(now.title, style = MaterialTheme.typography.titleSmall, color = Palette.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
         SeekBar(player, now.durationMs)
@@ -386,7 +367,7 @@ fun MiniPlayer(onOpen: () -> Unit) {
         SwipeToDismissBox(state, backgroundContent = { Box(Modifier.fillMaxSize().background(Palette.Ground)) }) {
             Box(Modifier.fillMaxWidth().heightIn(min = MiniHeight).background(Palette.Raised)) {
                 val pos = rememberPosition(player)
-                Row(Modifier.fillMaxWidth().heightIn(min = MiniHeight).windowInsetsPadding(Safe.only(WindowInsetsSides.Horizontal))
+                Row(Modifier.fillMaxWidth().heightIn(min = MiniHeight).windowInsetsPadding(Bars.only(WindowInsetsSides.Horizontal))
                     .padding(end = Space.XS), verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.weight(1f).heightIn(min = MiniHeight)
                         .clickable(onClickLabel = "Open player", role = Role.Button, onClick = onOpen)

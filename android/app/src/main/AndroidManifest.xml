@@ -53,16 +53,28 @@
             android:name=".DownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
-        <!-- In-app player: background and lock-screen playback, media notification, headset buttons -->
+        <!-- In-app player: background and lock-screen playback, media notification, headset buttons. The legacy
+             MediaBrowserService action lets older controllers and system media resumption find the session too. -->
         <service
             android:name=".PlaybackService"
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaSessionService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
+        <!-- A headset or Bluetooth Play after the service has stopped: Media3 starts PlaybackService and calls
+             onPlaybackResumption. Must be exported for the system to deliver media buttons. -->
+        <receiver
+            android:name="androidx.media3.session.MediaButtonReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
         <receiver android:name=".InstallResult" android:exported="false" />
+        <receiver android:name=".FinishedSeen" android:exported="false" />
         <service android:name=".StopReceiverService" android:exported="false" />
     </application>
 </manifest>

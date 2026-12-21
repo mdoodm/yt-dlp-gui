@@ -10,9 +10,18 @@ import org.junit.Test
 class SettingsModelTest {
     @Test fun topLevelStaysSmall() {
         val rows = SettingsModel.groups(showBackground = true).flatMap { it.rows }
-        assertTrue("at most 14 rows, got ${rows.size}", rows.size <= 14)
+        // 14 plus the two sharing and link switches in Downloads: in-place switches, cheaper than another sub-screen.
+        assertTrue("at most 16 rows, got ${rows.size}", rows.size <= 16)
         assertEquals(rows.size, rows.toSet().size)
         assertEquals(listOf("Downloads", "Extras", "Access", "About", null), SettingsModel.groups(false).map { it.title })
+    }
+
+    @Test fun sharingAndLinkSwitchesAreInDownloads() {
+        val downloads = SettingsModel.groups(false).first { it.title == "Downloads" }.rows
+        assertTrue(TopRow.AskOnShare in downloads)
+        assertTrue(TopRow.CleanLinks in downloads)
+        assertNull(SettingsModel.opens(TopRow.AskOnShare))
+        assertNull(SettingsModel.opens(TopRow.CleanLinks))
     }
 
     @Test fun backgroundRowOnlyWhenOptimised() {

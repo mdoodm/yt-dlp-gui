@@ -5,6 +5,7 @@ import android.net.Uri
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
@@ -112,8 +113,9 @@ object History {
 
     /** Empties the list (files stay) and returns the old list for [restoreAll]. */
     fun clear(): List<HistoryEntry> {
-        val old = _entries.value
-        _entries.value = emptyList(); save()
+        // In one step, so a download finishing at the same moment is either cleared (and in the Undo list) or kept.
+        val old = _entries.getAndUpdate { emptyList() }
+        save()
         return old
     }
 

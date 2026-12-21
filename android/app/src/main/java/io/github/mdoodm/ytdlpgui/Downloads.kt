@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -31,6 +32,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 enum class State { QUEUED, RUNNING, DONE, FAILED, STOPPED }
 
@@ -181,6 +183,14 @@ class Prefs(ctx: Context) {
     var askOnShare: Boolean
         get() = sp.getBoolean("ask_on_share", true)
         set(v) = sp.edit().putBoolean("ask_on_share", v).apply()
+    /** Strip tracking parameters (si=, utm_ and the like, see [LinkClean]) from links before they are queued. */
+    var cleanLinks: Boolean
+        get() = sp.getBoolean("clean_links", true)
+        set(v) = sp.edit().putBoolean("clean_links", v).apply()
+    /** Downloads counted in the "Downloads finished" notification that is still showing (0 once seen or dismissed). */
+    var finishedUnseen: Int
+        get() = sp.getInt("finished_unseen", 0)
+        set(v) = sp.edit().putInt("finished_unseen", v).apply()
     /** The share sheet has already asked for the notification permission once, so it doesn't ask on every share. */
     var notifyAsked: Boolean
         get() = sp.getBoolean("notify_asked", false)
@@ -192,6 +202,34 @@ private val LINK = Regex("""https?://[^\s<>"']+""")
 /** Links in shared or pasted text, in order, without duplicates or trailing punctuation. Pure. */
 fun findLinks(text: String): List<String> =
     LINK.findAll(text).map { it.value.trimEnd('.', ',', ')') }.distinct().toList()
+
+/** One link to add: what goes in the queue, and whether tracking parameters were taken out of it. */
+data class NewLink(val url: String, val cleaned: Boolean)
+
+/** The links in [text] to add, without duplicates, cleaned of tracking parameters when [clean] is on. Pure. */
+fun linksToAdd(text: String, clean: Boolean): List<NewLink> =
+    findLinks(text).map { url -> if (clean) LinkClean.clean(url).let { NewLink(it.url, it.changed) } else NewLink(url, false) }
+        .distinctBy { it.url }
+
+/** What [Downloads.add] did: how many links it queued, and how many of those had tracking removed. */
+data class Added(val count: Int, val cleaned: Int)
+
+/**
+ * True while the download service has work: something running, or waiting for a turn or for yt-dlp. Rows waiting
+ * only for Wi-Fi don't count, so the service stops instead of sitting in the foreground until Android ends it. Pure.
+ */
+fun serviceNeeded(items: List<Item>): Boolean =
+    items.any { it.state == State.RUNNING || (it.state == State.QUEUED && (it.wait != Wait.WIFI || it.mobileDataOk)) }
+
+/** The first id for new history entries: after every id already used, so two runs can never collide. Pure. */
+fun firstHistoryId(now: Long, existing: List<HistoryEntry>): Long = maxOf(now, (existing.maxOfOrNull { it.id } ?: 0L) + 1)
+
+/** Writes [text] to [file] through a temporary file and a rename, so a crash mid-write never leaves half a file. */
+internal fun writeAtomically(file: File, text: String) {
+    val tmp = File(file.parentFile, file.name + ".tmp")
+    tmp.writeText(text)
+    if (!tmp.renameTo(file)) { tmp.delete(); error("Could not replace ${file.name}") }
+}
 
 /** Rows taken out of the queue, with where they were, so Undo can put them back. */
 data class Removal(val entries: List<Pair<Int, Item>>) {
@@ -233,7 +271,7 @@ object Downloads {
     private val _engineState = MutableStateFlow<EngineState>(EngineState.Starting)
     private val _batchDone = MutableStateFlow(0)
     private lateinit var app: Context
-    private var nextId = System.currentTimeMillis()
+    private val nextId = AtomicLong(System.currentTimeMillis())
     @Volatile private var engineReady = false
     @Volatile private var engineVersion = ""
     private val starting = AtomicBoolean(false)
@@ -259,6 +297,7 @@ object Downloads {
         app = ctx.applicationContext
         prefs = Prefs(app)
         History.init(app.filesDir)
+        historyId.set(firstHistoryId(System.currentTimeMillis(), History.entries.value))
         _hasCookies.value = cookiesFile.exists()
         restore()
         watchNetwork()
@@ -315,18 +354,20 @@ object Downloads {
     /** Tries to start yt-dlp again after it failed (the Queue strip's "Try again"). Does nothing otherwise. */
     fun restartEngine() { if (_engineState.value is EngineState.Failed) startEngine() }
 
-    fun links(text: String): List<String> = findLinks(text)
+    /** The links in [text] as they would be queued (cleaned when "Remove tracking from links" is on). */
+    fun links(text: String): List<String> = linksToAdd(text, prefs.cleanLinks).map { it.url }
 
-    fun add(text: String, choice: Choice = prefs.defaultChoice): Int {
+    /** Queues every link in [text] that isn't already waiting or running. The row, its title and yt-dlp get the cleaned link. */
+    fun add(text: String, choice: Choice = prefs.defaultChoice): Added {
         val waiting = _items.value.filter { it.state == State.QUEUED || it.state == State.RUNNING }.map { it.url }.toSet()
-        val fresh = links(text).filter { it !in waiting }
-        for (url in fresh) {
-            val item = Item(id = nextId++, url = url, choice = choice, seen = History.has(url))
+        val fresh = linksToAdd(text, prefs.cleanLinks).filter { it.url !in waiting }
+        for (link in fresh) {
+            val item = Item(id = nextId.getAndIncrement(), url = link.url, choice = choice, seen = History.has(link.url))
             _items.update { it + item }
-            scope.launch { fetchMeta(item.id, url) }
+            scope.launch { fetchMeta(item.id, link.url) }
         }
         save(); kick()
-        return fresh.size
+        return Added(fresh.size, fresh.count { it.cleaned })
     }
 
     /** Starts what can start; if yt-dlp had failed, new or retried rows try starting it again rather than failing at once. */
@@ -459,6 +500,11 @@ object Downloads {
         var running = _items.value.count { it.state == State.RUNNING }
         val queued = _items.value.filter { it.state == State.QUEUED }
         val held = queued.isNotEmpty() && prefs.wifiOnly && queued.any { !it.mobileDataOk } && !onWifi()
+        val ready = queued.filter { !held || it.mobileDataOk }
+        // Downloads only run inside the foreground service. Android 12+ refuses to start it while the app is in the
+        // background (Wi-Fi coming back with the app closed), so then nothing starts here: the rows keep waiting, and
+        // start when the app is next in the foreground (see onForeground).
+        if (ready.isNotEmpty() && running < prefs.parallel && !ensureService()) return
         for (item in queued) {
             if (held && !item.mobileDataOk) {
                 change(item.id) { it.copy(status = "Waiting for Wi‑Fi", wait = Wait.WIFI) }
@@ -470,12 +516,26 @@ object Downloads {
                 jobs[item.id] = scope.launch { run(item.id, item.url, item.choice) }
             }
         }
-        if (_items.value.any { it.state == State.RUNNING || (it.state == State.QUEUED && it.wait != Wait.WIFI) }) {
+    }
+
+    /** Starts [DownloadService] unless it already runs. False when Android won't let the app start it now. */
+    private fun ensureService(): Boolean {
+        if (DownloadService.running) return true
+        return try {
             ContextCompat.startForegroundService(app, Intent(app, DownloadService::class.java))
+            true
+        } catch (_: IllegalStateException) {
+            // ForegroundServiceStartNotAllowedException (Android 12+) is an IllegalStateException; so is a background
+            // start refused on older versions.
+            false
         }
     }
 
-    fun resetBatch() { _batchDone.value = 0 }
+    /** The app is in the foreground again: start whatever couldn't start while it was in the background. */
+    fun onForeground() { if (::prefs.isInitialized) pump() }
+
+    /** The downloads finished in this batch, and a new batch starts, in one step so none is missed. */
+    fun takeBatch(): Int = _batchDone.getAndUpdate { 0 }
 
     private suspend fun run(id: Long, url: String, choice: Choice) {
         val dir = File(app.cacheDir, "dl/$id").apply { deleteRecursively(); mkdirs() }
@@ -500,7 +560,7 @@ object Downloads {
                 val uri = saveToDownloads(f, location)
                 if (f.extension.lowercase() in SUBS) continue   // subtitles sit next to the video; history lists the video
                 if (main == null || f.length() > main.first.length()) main = f to uri
-                History.add(HistoryEntry(id = historyId++, url = url, title = item?.title?.takeIf { single } ?: f.nameWithoutExtension,
+                History.add(HistoryEntry(id = historyId.getAndIncrement(), url = url, title = item?.title?.takeIf { single } ?: f.nameWithoutExtension,
                     thumb = item?.thumb?.takeIf { single }, finishedAt = System.currentTimeMillis(), size = f.length(),
                     name = f.name, uri = uri, location = location, choice = choice.encode()))
             }
@@ -523,7 +583,8 @@ object Downloads {
     private fun outputs(dir: File) = dir.walkTopDown().filter { it.isFile && it.extension.lowercase() !in SKIP }.sortedBy { it.path }.toList()
 
     private const val FOLDER = "Download/yt-dlp GUI"
-    private var historyId = System.currentTimeMillis()
+    /** Ids for new history entries; also media ids, resume keys and list keys, so they must never repeat. */
+    private val historyId = AtomicLong(System.currentTimeMillis())
     private val SKIP = setOf("part", "ytdl", "jpg", "jpeg", "webp", "png", "json", "temp", "tmp")
     private val SUBS = setOf("srt", "vtt", "ass", "ssa", "lrc", "ttml", "srv1", "srv2", "srv3", "json3")
     private val UNSAFE = Regex("""[\\:*?"<>|\u0000-\u001f]""")
@@ -611,7 +672,10 @@ object Downloads {
 
     // ---- persistence: waiting and interrupted links come back as stopped rows ----
 
-    private fun save() {
+    private val saveLock = Any()
+
+    /** One writer at a time, each writing the newest list, through a temporary file (see [writeAtomically]). */
+    private fun save() = synchronized(saveLock) {
         val arr = JSONArray()
         _items.value.forEach {
             arr.put(JSONObject().put("id", it.id).put("url", it.url).put("title", it.title).put("thumb", it.thumb)
@@ -619,7 +683,8 @@ object Downloads {
                 .put("choice", it.choice.encode()).put("seen", it.seen).put("files", it.files)
                 .put("error", it.failure?.raw).put("errorKind", it.failure?.kind?.name))
         }
-        runCatching { File(app.filesDir, "queue.json").writeText(arr.toString()) }
+        runCatching { writeAtomically(File(app.filesDir, "queue.json"), arr.toString()) }
+        Unit
     }
 
     private fun restore() {
@@ -635,7 +700,8 @@ object Downloads {
                 val done = st == State.DONE
                 val failure = if (st == State.FAILED) o.optString("error").takeIf { it.isNotEmpty() && it != "null" }?.let { explainStored(it, kind) } else null
                 Item(
-                    id = o.getLong("id"), url = o.getString("url"),
+                    // Rows saved before link cleaning existed (or while it was off) lose their tracking parameters too.
+                    id = o.getLong("id"), url = o.getString("url").let { if (prefs.cleanLinks) cleanLink(it) else it },
                     title = o.optString("title").takeIf { it.isNotEmpty() && it != "null" },
                     thumb = o.optString("thumb").takeIf { it.isNotEmpty() && it != "null" },
                     state = if (done || st == State.FAILED) st else State.STOPPED,
@@ -649,7 +715,7 @@ object Downloads {
                     failure = failure,
                 )
             }
-            nextId = maxOf(nextId, (_items.value.maxOfOrNull { it.id } ?: 0L) + 1)
+            nextId.updateAndGet { maxOf(it, (_items.value.maxOfOrNull { i -> i.id } ?: 0L) + 1) }
         }
     }
 }
