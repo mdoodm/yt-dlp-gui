@@ -1,0 +1,10 @@
+<resources>
+    <!-- Android 12+ always shows a system splash. Make it black with the app glyph even before Theme.YtDlpGui.Starting is adopted. -->
+    <style name="Theme.YtDlpGui" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowSplashScreenBackground">@color/bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_foreground</item>
+    </style>
+</resources>

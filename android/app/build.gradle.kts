@@ -71,6 +71,7 @@ dependencies {
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.session)
     implementation(libs.media3.ui)
+    implementation(libs.androidx.core.splashscreen)   // launch theme Theme.YtDlpGui.Starting
 
     // JVM unit tests for the pure option and history logic (./build.sh testDebugUnitTest).
     // org.json is part of Android but only as stubs on the JVM, so the tests use the real library.
