@@ -22,6 +22,7 @@
 
         <activity
             android:name=".MainActivity"
+            android:theme="@style/Theme.YtDlpGui.Starting"
             android:exported="true"
             android:launchMode="singleTask"
             android:supportsPictureInPicture="true"

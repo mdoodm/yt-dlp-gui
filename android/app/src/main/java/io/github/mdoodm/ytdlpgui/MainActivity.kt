@@ -17,11 +17,12 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import io.github.mdoodm.ytdlpgui.ui.AppTheme
 import io.github.mdoodm.ytdlpgui.ui.Root
 import kotlinx.coroutines.launch
@@ -44,7 +45,15 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge() // Android 15+ forces edge-to-edge; draw behind the bars on purpose and pad with insets
+        // The manifest starts this activity in Theme.YtDlpGui.Starting (black splash, the first frame's colour), and
+        // this swaps in the app theme. It must run before super.onCreate.
+        installSplashScreen()
+        // Android 15+ forces edge-to-edge; draw behind the bars on purpose and pad with insets. The app is dark
+        // only, so the bar icons are always light, even when the system is in light mode.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         super.onCreate(savedInstanceState)
         take(intent)
         ContextCompat.registerReceiver(this, pipActions, IntentFilter().apply { addAction(ACTION_PIP_TOGGLE); addAction(ACTION_PIP_NEXT) },
@@ -67,10 +76,10 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT < 31 && pipWanted) enterPip()
     }
 
-    fun enterPip() {
-        if (!Playback.now.value.loaded) return
-        runCatching { enterPictureInPictureMode(pipParams(Playback.now.value)) }
-            .onFailure { Toast.makeText(this, "Picture-in-picture is off for this app in system settings", Toast.LENGTH_SHORT).show() }
+    /** Enters picture-in-picture. False when it couldn't (nothing loaded, or turned off for this app); the UI says so. */
+    fun enterPip(): Boolean {
+        if (!Playback.now.value.loaded) return false
+        return runCatching { enterPictureInPictureMode(pipParams(Playback.now.value)) }.getOrDefault(false)
     }
 
     private fun updatePip(now: NowPlaying) {

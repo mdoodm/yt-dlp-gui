@@ -5,7 +5,6 @@ import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
-import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -94,17 +93,14 @@ object Playback {
 
     /**
      * Plays [e], queueing the whole history so next and previous work. Resumes where it was left.
-     * Returns false (after a short message) when the file is gone or can't be played.
+     * When the file is gone or can't be played, [onError] gets a sentence to show (the UI routes it to a snackbar).
      */
-    fun play(ctx: Context, e: HistoryEntry, onStarted: () -> Unit = {}) {
+    fun play(ctx: Context, e: HistoryEntry, onError: (String) -> Unit, onStarted: () -> Unit = {}) {
         val app = ctx.applicationContext
         scope.launch {
-            if (!withContext(Dispatchers.IO) { fileExists(app, Uri.parse(e.uri)) }) {
-                Toast.makeText(app, "The file was moved or deleted", Toast.LENGTH_SHORT).show(); return@launch
-            }
-            val q = PlayQueue.build(History.entries.value, e.id)
-            if (q == null) { Toast.makeText(app, "This file can't be played here", Toast.LENGTH_SHORT).show(); return@launch }
-            val c = await(app) ?: run { Toast.makeText(app, "The player could not start", Toast.LENGTH_SHORT).show(); return@launch }
+            if (!withContext(Dispatchers.IO) { fileExists(app, Uri.parse(e.uri)) }) { onError("That file was moved or deleted."); return@launch }
+            val q = PlayQueue.build(History.entries.value, e.id) ?: run { onError("This file can't be played here."); return@launch }
+            val c = await(app) ?: run { onError("The player couldn't start. Try again."); return@launch }
             c.setMediaItems(q.items.map(MediaItems::request), q.start, ResumePositions.get(e.id))
             c.prepare()
             c.play()
