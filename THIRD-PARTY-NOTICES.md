@@ -20,5 +20,8 @@ YT-DLP GUI's own code is licensed under GPL-3.0-or-later (see [LICENSE](LICENSE)
 | yt-dlp | Updated from GitHub inside the app | Unlicense | [github.com/yt-dlp/yt-dlp](https://github.com/yt-dlp/yt-dlp) |
 | IBM Plex Mono | Typeface for measured data | SIL OFL 1.1 (text in [android/IBMPlexMono-OFL.txt](android/IBMPlexMono-OFL.txt)) | [github.com/IBM/plex](https://github.com/IBM/plex) |
 | Jetpack Compose, Material 3 | The interface | Apache-2.0 | [developer.android.com](https://developer.android.com/jetpack/compose) |
+| AndroidX Media3 (ExoPlayer, Session, UI) | The in-app player, background playback and media controls | Apache-2.0 | [github.com/androidx/media](https://github.com/androidx/media) |
+| Guava | Pulled in by Media3 | Apache-2.0 | [github.com/google/guava](https://github.com/google/guava) |
+| AndroidX Navigation, Core SplashScreen | Moving between screens; the launch screen | Apache-2.0 | [developer.android.com/jetpack/androidx](https://developer.android.com/jetpack/androidx) |
 
 The Android app includes the GPL-3.0 library above, so the APK as a whole is distributed under the terms of the GPL-3.0. This repository is its complete corresponding source. Anything under the licenses above that is not listed here comes in through those libraries.
