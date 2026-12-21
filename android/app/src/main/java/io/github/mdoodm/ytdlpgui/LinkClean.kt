@@ -32,11 +32,7 @@ object LinkClean {
     val TWITTER: Set<String> = setOf("s", "t")
 
     /** TikTok share-sheet parameters. The `/@user/video/<id>` path and short `vm.`/`vt.` paths are kept. */
-    val TIKTOK: Set<String> = setOf(
-        "_r", "_t", "_d", "is_from_webapp", "sender_device", "web_id", "is_copy_url",
-        "share_app_id", "share_link_id", "share_item_id", "share_author_id", "tt_from", "u_code",
-        "user_id", "sec_user_id", "timestamp", "checksum", "social_sharing", "preview_pb",
-    )
+    val TIKTOK: Set<String> = setOf("_r", "_t", "is_from_webapp", "sender_device", "web_id")
 
     /** One cleaned link: the result and the names of the parameters that were taken out (in order). */
     data class Cleaned(val url: String, val removed: List<String>) {
