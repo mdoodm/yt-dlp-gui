@@ -538,12 +538,26 @@ private fun RowText(item: Item, title: String, status: Status, maxLines: Int) {
     }
 }
 
-/** Thumbnail, or the site's initial on Raised2 until it loads (or when there is none). */
+/**
+ * The letter shown in place of a thumbnail: the first letter or digit of the site, else of the title, else "?".
+ * Never blank, so a row never shows an empty box (a link pasted with a leading space or newline, or one that is
+ * not a web address, still gets a letter).
+ */
+internal fun thumbInitial(url: String, title: String?): String =
+    sequenceOf(hostOf(url.trim()), title.orEmpty())
+        .mapNotNull { s -> s.firstOrNull { it.isLetterOrDigit() } }
+        .firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+
+/**
+ * Thumbnail, or the site's initial on Raised2 in every row state: while it loads, when there is none, and when it
+ * fails to load or decodes to nothing usable.
+ */
 @Composable
 private fun RowThumb(item: Item, width: Dp, height: Dp) {
-    val bmp = thumbBitmap(item.thumb)
+    val bmp = thumbBitmap(item.thumb)?.takeIf { it.width > 1 && it.height > 1 }
     Box(Modifier.size(width, height).clip(MaterialTheme.shapes.small).background(Palette.Raised2), contentAlignment = Alignment.Center) {
         if (bmp != null) Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Text(hostOf(item.url).take(1).uppercase(), style = MaterialTheme.typography.titleMedium, color = Palette.Ink2)
+        else Text(thumbInitial(item.url, item.title), style = MaterialTheme.typography.titleMedium, color = Palette.Ink2,
+            modifier = Modifier.clearAndSetSemantics { })
     }
 }

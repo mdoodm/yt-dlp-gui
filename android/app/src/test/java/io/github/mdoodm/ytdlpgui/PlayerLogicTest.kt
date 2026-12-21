@@ -17,16 +17,26 @@ class PlayQueueTest {
         entry(5, "newest.mp4"), entry(4, "song.opus"), entry(3, "notes.description"), entry(2, "clip.webm"), entry(1, "oldest.m4a"),
     )
 
-    @Test fun queuesPlayableEntriesInHistoryOrder() {
+    @Test fun queuesPlayableEntriesOfTheSameKindInHistoryOrder() {
         val q = PlayQueue.build(history, 2)!!
-        assertEquals(listOf(5L, 4L, 2L, 1L), q.items.map { it.id })
-        assertEquals(2, q.start)
+        assertEquals(listOf(5L, 2L), q.items.map { it.id })   // videos only
+        assertEquals(1, q.start)
         assertEquals(2L, q.items[q.start].id)
+    }
+
+    @Test fun audioQueuesOnlyAudio() {
+        // The reported bug: an MP3 ran on into the next history item, a video.
+        val h = listOf(entry(4, "next.mp4"), entry(3, "song.mp3"), entry(2, "other.mkv"), entry(1, "older.flac"))
+        val q = PlayQueue.build(h, 3)!!
+        assertEquals(listOf(3L, 1L), q.items.map { it.id })
+        assertEquals(0, q.start)
+        assertEquals(listOf(4L, 2L), PlayQueue.build(h, 2)!!.items.map { it.id })
     }
 
     @Test fun firstAndLast() {
         assertEquals(0, PlayQueue.build(history, 5)!!.start)
-        assertEquals(3, PlayQueue.build(history, 1)!!.start)
+        assertEquals(1, PlayQueue.build(history, 1)!!.start)
+        assertEquals(0, PlayQueue.build(history, 4)!!.start)
     }
 
     @Test fun unknownOrUnplayableStartGivesNull() {
@@ -92,6 +102,23 @@ class ResumeBookTest {
         assertEquals(1, ResumeBook.decode("""{"5":12000,"x":1,"6":"nope"}""").size)
     }
 
+    @Test fun getAppliesTheRuleAgainForOldEntries() {
+        // Written by an older version (no duration) and still near the start: starts at 0.
+        assertEquals(0, ResumeBook.decode("""{"1":3000}""").get(1))
+        assertEquals(42_000, ResumeBook.decode("""{"1":42000}""").get(1))
+        // With a duration: 5 % of 10 min is 30 s, more than 10 s, so 575 s is too close to the end.
+        assertEquals(0, ResumeBook.decode("""{"1":[575000,600000]}""").get(1))
+        assertEquals(570_000, ResumeBook.decode("""{"1":[570000,600000]}""").get(1))
+    }
+
+    @Test fun durationSurvivesARoundTrip() {
+        val b = ResumeBook()
+        b.update(1, 60_000, 600_000)
+        val c = ResumeBook.decode(b.encode())
+        assertEquals(60_000, c.get(1))
+        assertTrue(b.encode().contains("600000"))
+    }
+
     @Test fun storePersistsToAFile() {
         val dir = tmp.newFolder()
         ResumePositions.init(dir)
@@ -101,6 +128,34 @@ class ResumeBookTest {
         ResumePositions.finish(3)
         ResumePositions.init(dir)
         assertEquals(0, ResumePositions.get(3))
+    }
+}
+
+class ResumeRuleTest {
+    @Test fun tooEarlyStartsAtZero() {
+        assertEquals(0, Resume.startAt(0, 600_000))
+        assertEquals(0, Resume.startAt(4_999, 600_000))
+        assertEquals(5_000, Resume.startAt(5_000, 600_000))
+    }
+
+    @Test fun longItemsUseFivePercentOfTheEnd() {
+        // 10 min: the margin is 30 s.
+        assertEquals(570_000, Resume.startAt(570_000, 600_000))
+        assertEquals(0, Resume.startAt(570_001, 600_000))
+    }
+
+    @Test fun shortItemsUseTenSeconds() {
+        // 3 min: 5 % is 9 s, so the 10 s margin wins.
+        assertEquals(170_000, Resume.startAt(170_000, 180_000))
+        assertEquals(0, Resume.startAt(171_000, 180_000))
+        // Shorter than 15 s: nothing is both 5 s in and 10 s before the end.
+        assertEquals(0, Resume.startAt(5_000, 14_000))
+    }
+
+    @Test fun unknownDurationOnlyChecksTheStart() {
+        assertEquals(90_000, Resume.startAt(90_000, 0))
+        assertEquals(90_000, Resume.startAt(90_000, -1))
+        assertEquals(0, Resume.startAt(2_000, 0))
     }
 }
 

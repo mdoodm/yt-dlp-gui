@@ -13,11 +13,12 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -67,6 +68,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -77,6 +79,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -247,50 +250,119 @@ private fun metaLine(now: NowPlaying, e: HistoryEntry?): String = listOfNotNull(
  * The full player: collapse, picture-in-picture and a menu on top; the video at its original aspect ratio
  * (letterboxed on Ground) or the cover art; title, details, seek bar, transport and chips. Controls sit inside the
  * system bars and cut-outs. [onMessage] shows a snackbar.
+ *
+ * The media always fits the space it gets, keeping its aspect ratio, so the controls are never pushed off screen:
+ * on a window wider than it is tall the media sits on the left and the controls on the right ([PlayerLayout.sidePane]
+ * wide); otherwise the controls are measured first and the media fills what is left above them. Only the controls
+ * scroll, and only when they don't fit (a large font).
  */
 @Composable
 fun PlayerScreen(onCollapse: () -> Unit, onPip: () -> Unit, onFullscreen: () -> Unit, onMessage: (String) -> Unit) {
-    val ctx = LocalContext.current
     val now by Playback.now.collectAsState()
     val player by Playback.controller.collectAsState()
     val history by History.entries.collectAsState()
     val entry = history.firstOrNull { it.id == now.id }
-    val title = now.title.ifBlank { "this item" }
-    Column(Modifier.fillMaxSize().background(Palette.Ground).windowInsetsPadding(Bars).verticalScroll(rememberScrollState())) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = Space.XS), verticalAlignment = Alignment.CenterVertically) {
-            IconKey(Icons.Filled.KeyboardArrowDown, "Collapse player", onCollapse, tint = Palette.Ink)
-            Spacer(Modifier.weight(1f))
-            if (now.video) IconKey(PipIcon, "Picture in picture", onPip, tint = Palette.Ink)
-            OverflowMenu(
-                listOf(
-                    MenuAction("Share", { entry?.let { e -> shareFile(ctx, e.uri, e.title, onMessage) } }, enabled = entry != null),
-                    MenuAction("Open with…", { entry?.let { e -> openFile(ctx, e.uri, onMessage) } }, enabled = entry != null),
-                    MenuAction("Close player", { Playback.close() }),
-                ),
-                contentDescription = "More for $title",
+    val ratio = PlayerLayout.ratio(now.video, now.videoWidth, now.videoHeight)
+    BoxWithConstraints(Modifier.fillMaxSize().background(Palette.Ground).windowInsetsPadding(Bars)) {
+        val windowW = maxWidth.value
+        if (PlayerLayout.isWide(windowW, maxHeight.value)) {
+            Row(Modifier.fillMaxSize()) {
+                BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().padding(Space.S), contentAlignment = Alignment.Center) {
+                    val box = PlayerLayout.fit(maxWidth.value, maxHeight.value, ratio)
+                    PlayerMedia(now, player, Modifier.size(box.width.dp, box.height.dp))
+                }
+                Column(Modifier.width(PlayerLayout.sidePane(windowW).dp).fillMaxHeight()) {
+                    PlayerTopBar(now, entry, onCollapse, onPip, onMessage)
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                        PlayerControls(now, entry, player, onFullscreen, titleLines = 2,
+                            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Space.L))
+                    }
+                }
+            }
+        } else {
+            PortraitPlayer(
+                ratio = ratio,
+                top = { PlayerTopBar(now, entry, onCollapse, onPip, onMessage) },
+                media = { PlayerMedia(now, player) },
+                controls = {
+                    PlayerControls(now, entry, player, onFullscreen, titleLines = 3,
+                        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Space.Screen))
+                },
             )
         }
-        val ratio = when {
-            now.video && now.videoWidth > 0 && now.videoHeight > 0 -> (now.videoWidth.toFloat() / now.videoHeight).coerceIn(0.5f, 2.4f)
-            now.video -> 16f / 9
-            else -> 1f   // audio: the cover art at 1:1
+    }
+}
+
+/**
+ * Portrait: the top bar, then the media centred in the space left above the controls, then the controls at the
+ * bottom. The controls are measured first, with at most [PlayerLayout.portraitControlsMax] of the height (they
+ * scroll inside it when taller), and the media gets [PlayerLayout.portraitMedia] of the rest.
+ */
+@Composable
+private fun PortraitPlayer(ratio: Float, top: @Composable () -> Unit, media: @Composable () -> Unit, controls: @Composable () -> Unit) {
+    Layout(contents = listOf(top, media, controls), modifier = Modifier.fillMaxSize()) { (topM, mediaM, controlsM), c ->
+        val w = c.maxWidth; val h = c.maxHeight
+        val padX = Space.Screen.roundToPx(); val padY = Space.S.roundToPx()
+        val topP = topM.first().measure(Constraints(maxWidth = w, maxHeight = h))
+        val areaW = (w - 2 * padX).coerceAtLeast(0).toFloat()
+        val areaH = (h - topP.height - 2 * padY).coerceAtLeast(0).toFloat()
+        val ctlMax = PlayerLayout.portraitControlsMax(areaW, areaH, ratio).toInt()
+        val ctlP = controlsM.first().measure(Constraints(maxWidth = w, maxHeight = ctlMax.coerceAtLeast(0)))
+        val box = PlayerLayout.portraitMedia(areaW, areaH, ctlP.height.toFloat(), ratio)
+        val mediaP = mediaM.first().measure(Constraints.fixed(box.width.toInt(), box.height.toInt()))
+        layout(w, h) {
+            topP.placeRelative(0, 0)
+            val slotTop = topP.height + padY
+            val slotH = h - ctlP.height - padY - slotTop
+            mediaP.placeRelative((w - mediaP.width) / 2, slotTop + ((slotH - mediaP.height) / 2).coerceAtLeast(0))
+            ctlP.placeRelative(0, h - ctlP.height)
         }
-        Box(Modifier.padding(horizontal = Space.Screen, vertical = Space.S).fillMaxWidth().aspectRatio(ratio).clip(MaterialTheme.shapes.medium)) {
-            if (now.video) VideoSurface(player, now.playing, Modifier.fillMaxSize()) else Artwork(now, Modifier.fillMaxSize(), iconSize = 96.dp)
-        }
-        Column(Modifier.padding(horizontal = Space.Screen)) {
-            Text(now.title, style = MaterialTheme.typography.titleLarge, color = Palette.Ink, maxLines = 3, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = Space.S).semantics { heading() })
-            val meta = metaLine(now, entry)
-            if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodyMedium, color = Palette.Ink2, maxLines = 2,
-                modifier = Modifier.padding(top = Space.XS))
-            SeekBar(player, now.durationMs, Modifier.padding(top = Space.M))
-            TransportRow(now, player, Modifier.fillMaxWidth().padding(vertical = Space.S))
-            Actions(Modifier.padding(top = Space.S, bottom = Space.L)) {
-                if (now.hasText) OptionChip("Subtitles", now.textOn, { Playback.setSubtitles(!now.textOn) })
-                SpeedChip(now.speed)
-                if (now.video) OptionChip("Fullscreen", false, onFullscreen)
-            }
+    }
+}
+
+/** Collapse, picture-in-picture (video only) and the overflow menu. */
+@Composable
+private fun PlayerTopBar(now: NowPlaying, entry: HistoryEntry?, onCollapse: () -> Unit, onPip: () -> Unit, onMessage: (String) -> Unit) {
+    val ctx = LocalContext.current
+    val title = now.title.ifBlank { "this item" }
+    Row(Modifier.fillMaxWidth().padding(horizontal = Space.XS), verticalAlignment = Alignment.CenterVertically) {
+        IconKey(Icons.Filled.KeyboardArrowDown, "Collapse player", onCollapse, tint = Palette.Ink)
+        Spacer(Modifier.weight(1f))
+        if (now.video) IconKey(PipIcon, "Picture in picture", onPip, tint = Palette.Ink)
+        OverflowMenu(
+            listOf(
+                MenuAction("Share", { entry?.let { e -> shareFile(ctx, e.uri, e.title, onMessage) } }, enabled = entry != null),
+                MenuAction("Open with…", { entry?.let { e -> openFile(ctx, e.uri, onMessage) } }, enabled = entry != null),
+                MenuAction("Close player", { Playback.close() }),
+            ),
+            contentDescription = "More for $title",
+        )
+    }
+}
+
+/** The video, or the cover art for audio, filling the box it is given (sized by [PlayerLayout]). */
+@Composable
+private fun PlayerMedia(now: NowPlaying, player: Player?, modifier: Modifier = Modifier) {
+    Box(modifier.clip(MaterialTheme.shapes.medium)) {
+        if (now.video) VideoSurface(player, now.playing, Modifier.fillMaxSize()) else Artwork(now, Modifier.fillMaxSize(), iconSize = 96.dp)
+    }
+}
+
+/** Title, details, seek bar, transport and chips. */
+@Composable
+private fun PlayerControls(now: NowPlaying, entry: HistoryEntry?, player: Player?, onFullscreen: () -> Unit, titleLines: Int, modifier: Modifier) {
+    Column(modifier) {
+        Text(now.title, style = MaterialTheme.typography.titleLarge, color = Palette.Ink, maxLines = titleLines, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = Space.S).semantics { heading() })
+        val meta = metaLine(now, entry)
+        if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodyMedium, color = Palette.Ink2, maxLines = 2,
+            modifier = Modifier.padding(top = Space.XS))
+        SeekBar(player, now.durationMs, Modifier.padding(top = Space.M))
+        TransportRow(now, player, Modifier.fillMaxWidth().padding(vertical = Space.S))
+        Actions(Modifier.padding(top = Space.S, bottom = Space.L)) {
+            if (now.hasText) OptionChip("Subtitles", now.textOn, { Playback.setSubtitles(!now.textOn) })
+            SpeedChip(now.speed)
+            if (now.video) OptionChip("Fullscreen", false, onFullscreen)
         }
     }
 }

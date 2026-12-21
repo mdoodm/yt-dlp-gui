@@ -1,5 +1,6 @@
 package io.github.mdoodm.ytdlpgui
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
@@ -20,58 +21,93 @@ object MediaKind {
     fun playable(name: String) = isVideo(name) || isAudio(name)
 }
 
-/** The play queue: every playable history entry in history order (newest first), starting at [start]. */
+/** The play queue: playable history entries of the same kind as the start item, in history order (newest first). */
 data class PlayQueue(val items: List<HistoryEntry>, val start: Int) {
     companion object {
-        /** Null when [startId] is not in [entries] or can't be played. */
+        /**
+         * The queue for [startId]: only entries of the same kind (audio with audio, video with video), so an
+         * album or podcast never runs on into a video and the other way round. Null when [startId] is not in
+         * [entries] or can't be played.
+         */
         fun build(entries: List<HistoryEntry>, startId: Long): PlayQueue? {
-            val items = entries.filter { MediaKind.playable(it.name) }
+            val first = entries.firstOrNull { it.id == startId }?.takeIf { MediaKind.playable(it.name) } ?: return null
+            val video = MediaKind.isVideo(first.name)
+            val items = entries.filter { MediaKind.playable(it.name) && MediaKind.isVideo(it.name) == video }
             val start = items.indexOfFirst { it.id == startId }
             return if (start < 0) null else PlayQueue(items, start)
         }
 
         /**
          * The queue to resume after playback stopped (a Bluetooth or headset Play with nothing loaded): the
-         * whole history again, starting at the item played last. Null when nothing was played or it is gone.
+         * same-kind history again, starting at the item played last. Null when nothing was played or it is gone.
          */
         fun resume(entries: List<HistoryEntry>, lastId: Long?): PlayQueue? = lastId?.let { build(entries, it) }
     }
 }
 
 /**
- * Where to resume each history entry, by id. Positions near the start or the end are not kept, so a
- * finished item starts over next time.
+ * The resume rule, used when an item is tapped and when the queue advances to it: a saved position counts only
+ * when it is at least [MIN_MS] in and at least [END_MS] or [END_FRACTION] of the duration (whichever is more)
+ * before the end. Anything else starts at 0. An unknown duration (0 or less) only checks the start.
+ */
+object Resume {
+    const val MIN_MS = 5_000L
+    const val END_MS = 10_000L
+    const val END_FRACTION = 0.05
+
+    fun usable(positionMs: Long, durationMs: Long): Boolean {
+        if (positionMs < MIN_MS) return false
+        if (durationMs <= 0) return true
+        val margin = maxOf(END_MS, (durationMs * END_FRACTION).toLong())
+        return positionMs <= durationMs - margin
+    }
+
+    /** Where to start: [positionMs] when [usable], else 0. */
+    fun startAt(positionMs: Long, durationMs: Long): Long = if (usable(positionMs, durationMs)) positionMs else 0L
+}
+
+/**
+ * Where to resume each history entry, by id, with the duration seen when it was saved. Positions that fail
+ * [Resume.usable] are not kept, and [get] applies the rule again, so a finished item starts over next time.
  */
 class ResumeBook(private val max: Int = 300) {
-    private val map = LinkedHashMap<Long, Long>()
+    private data class Mark(val pos: Long, val dur: Long)
+    private val map = LinkedHashMap<Long, Mark>()
 
     val size get() = map.size
-    fun get(id: Long): Long = map[id] ?: 0L
+
+    /** The position to start [id] at: the saved one if [Resume.usable], else 0. */
+    fun get(id: Long): Long = map[id]?.let { Resume.startAt(it.pos, it.dur) } ?: 0L
 
     /** Records [positionMs] of [durationMs] (0 or less when unknown). Returns true when the book changed. */
     fun update(id: Long, positionMs: Long, durationMs: Long): Boolean {
-        val keep = positionMs >= MIN_MS && !(durationMs > 0 && (positionMs >= durationMs - END_MS || positionMs >= durationMs * 0.97))
-        if (!keep) return map.remove(id) != null
-        if (map[id] == positionMs) return false
+        if (!Resume.usable(positionMs, durationMs)) return map.remove(id) != null
+        val mark = Mark(positionMs, durationMs.coerceAtLeast(0))
+        if (map[id] == mark) return false
         map.remove(id)
-        map[id] = positionMs           // newest last, so the oldest is dropped first
+        map[id] = mark                 // newest last, so the oldest is dropped first
         while (map.size > max) map.remove(map.keys.first())
         return true
     }
 
     fun finish(id: Long): Boolean = map.remove(id) != null
 
-    fun encode(): String = JSONObject().also { o -> map.forEach { (k, v) -> o.put(k.toString(), v) } }.toString()
+    /** {"id": position} when the duration is unknown (the old format), else {"id": [position, duration]}. */
+    fun encode(): String = JSONObject().also { o ->
+        map.forEach { (k, v) -> o.put(k.toString(), if (v.dur > 0) JSONArray().put(v.pos).put(v.dur) else v.pos) }
+    }.toString()
 
     companion object {
-        const val MIN_MS = 5_000L
-        const val END_MS = 10_000L
-
         fun decode(text: String, max: Int = 300): ResumeBook {
             val b = ResumeBook(max)
             runCatching {
                 val o = JSONObject(text)
-                o.keys().forEach { k -> runCatching { b.map[k.toLong()] = o.getLong(k) } }
+                o.keys().forEach { k ->
+                    runCatching {
+                        val a = o.optJSONArray(k)
+                        b.map[k.toLong()] = if (a != null) Mark(a.getLong(0), a.optLong(1, 0)) else Mark(o.getLong(k), 0)
+                    }
+                }
             }
             return b
         }
@@ -156,6 +192,52 @@ object Sidecars {
 
     /** "Download/yt-dlp GUI" and "Download/yt-dlp GUI/" are the same folder. */
     private fun norm(f: String) = f.trim().trim('/')
+}
+
+/**
+ * Sizes for the full player, kept pure so the JVM tests can check them. Every length is in one unit (the screen
+ * passes pixels or dp, never a mix), except [sidePane], which takes and returns dp.
+ */
+object PlayerLayout {
+    /** A width × height box. */
+    data class Size(val width: Float, val height: Float)
+
+    /** Width / height of the media box: the video's own (clamped to 0.5..2.4), 16:9 until known, 1:1 for cover art. */
+    fun ratio(video: Boolean, videoWidth: Int, videoHeight: Int): Float = when {
+        video && videoWidth > 0 && videoHeight > 0 -> (videoWidth.toFloat() / videoHeight).coerceIn(0.5f, 2.4f)
+        video -> 16f / 9
+        else -> 1f
+    }
+
+    /** Two panes (media left, controls right) whenever the window is wider than it is tall. */
+    fun isWide(width: Float, height: Float): Boolean = width > height
+
+    /** The largest box of [ratio] that fits inside [maxWidth] × [maxHeight]; never negative. */
+    fun fit(maxWidth: Float, maxHeight: Float, ratio: Float): Size {
+        val w = maxWidth.coerceAtLeast(0f); val h = maxHeight.coerceAtLeast(0f)
+        if (ratio <= 0f || w == 0f || h == 0f) return Size(0f, 0f)
+        return if (w / h > ratio) Size(h * ratio, h) else Size(w, w / ratio)
+    }
+
+    /** Width in dp of the controls pane in the two-pane layout: 40 % of the window, 320 to 440 dp, never over half. */
+    fun sidePane(windowWidthDp: Float): Float = (windowWidthDp * 0.4f).coerceIn(320f, 440f).coerceAtMost(windowWidthDp / 2)
+
+    /**
+     * Portrait: the media gets at least this much height even when the controls are tall (a large font), a
+     * quarter of [height] or less if the media is smaller than that at full [width].
+     */
+    fun portraitMinMedia(width: Float, height: Float, ratio: Float): Float = minOf(fit(width, height, ratio).height, height * 0.25f)
+
+    /**
+     * Portrait: the most height the controls may take of [height] (the space under the top bar, without the media's
+     * padding). When they need more, they scroll inside this height.
+     */
+    fun portraitControlsMax(width: Float, height: Float, ratio: Float): Float =
+        (height - portraitMinMedia(width, height, ratio)).coerceAtLeast(0f)
+
+    /** Portrait: the media box once the controls are measured at [controlsHeight]: what is left, at its aspect ratio. */
+    fun portraitMedia(width: Float, height: Float, controlsHeight: Float, ratio: Float): Size =
+        fit(width, height - controlsHeight.coerceAtMost(portraitControlsMax(width, height, ratio)), ratio)
 }
 
 object TimeFmt {
