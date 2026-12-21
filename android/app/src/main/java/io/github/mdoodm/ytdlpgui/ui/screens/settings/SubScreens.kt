@@ -1,5 +1,7 @@
 package io.github.mdoodm.ytdlpgui.ui.screens.settings
 
+import android.content.Context
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
@@ -133,12 +135,18 @@ internal fun EmbedSettings() {
     }
 }
 
+/** The system file picker, flagged as not a "leave the app" so playing video doesn't jump into picture-in-picture. */
+private object PickDocument : ActivityResultContracts.OpenDocument() {
+    override fun createIntent(context: Context, input: Array<String>): Intent =
+        super.createIntent(context, input).addFlags(Intent.FLAG_ACTIVITY_NO_USER_ACTION)
+}
+
 @Composable
 internal fun CookiesSettings() {
     val notifier = rememberNotifier()
     val scope = rememberCoroutineScope()
     val hasCookies by Downloads.hasCookies.collectAsState()
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val pick = rememberLauncherForActivityResult(PickDocument) { uri ->
         if (uri != null) scope.launch {
             val err = withContext(Dispatchers.IO) { Downloads.importCookies(uri) }
             notifier.message(err ?: "Cookies imported.")

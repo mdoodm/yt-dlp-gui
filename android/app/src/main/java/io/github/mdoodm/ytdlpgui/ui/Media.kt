@@ -23,6 +23,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.URL
 
+/**
+ * Flags for activities the app opens itself. NO_USER_ACTION: this isn't the person leaving the app, so Android 10 and
+ * 11 don't call onUserLeaveHint and push playing video into picture-in-picture.
+ */
+internal const val APP_LAUNCH = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION
+
 /** Said when a downloaded file was moved or deleted in a file manager. */
 internal const val FILE_GONE = "That file was moved or deleted."
 
@@ -31,7 +37,7 @@ internal fun openFile(ctx: Context, u: String, onMessage: (String) -> Unit) {
     val uri = Uri.parse(u)
     if (!fileExists(ctx, uri)) { onMessage(FILE_GONE); return }
     val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, ctx.contentResolver.getType(uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    runCatching { ctx.startActivity(Intent.createChooser(view, "Open with").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    runCatching { ctx.startActivity(Intent.createChooser(view, "Open with").addFlags(APP_LAUNCH)) }
         .onFailure { onMessage("No app can open this file.") }
 }
 
@@ -41,7 +47,7 @@ internal fun shareFile(ctx: Context, u: String, title: String?, onMessage: (Stri
     if (!fileExists(ctx, uri)) { onMessage(FILE_GONE); return }
     val send = Intent(Intent.ACTION_SEND).setType(ctx.contentResolver.getType(uri) ?: "application/octet-stream")
         .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    runCatching { ctx.startActivity(Intent.createChooser(send, title ?: "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    runCatching { ctx.startActivity(Intent.createChooser(send, title ?: "Share").addFlags(APP_LAUNCH)) }
         .onFailure { onMessage("No app can share this file.") }
 }
 

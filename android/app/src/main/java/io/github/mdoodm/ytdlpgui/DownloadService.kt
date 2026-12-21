@@ -18,7 +18,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 /**
@@ -28,26 +27,32 @@ import kotlinx.coroutines.launch
 class DownloadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var watcher: Job? = null
+    private var lastStartId = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         channels(this)
-        goForeground(build("Starting…", 0, true))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Every start promises startForeground, including one that arrives while a finish() is still stopping it.
+        goForeground(build("Starting…", 0, true))
+        running = true
+        lastStartId = startId
         if (watcher == null) watcher = scope.launch {
             Downloads.items.collect { list ->
-                val running = list.filter { it.state == State.RUNNING }
-                val queued = list.count { it.state == State.QUEUED }
-                if (running.isEmpty() && queued == 0) {
+                val active = list.filter { it.state == State.RUNNING }
+                // Rows waiting only for Wi-Fi are idle: stop rather than sit in the foreground until Android's
+                // dataSync time limit stops them.
+                val queued = list.count { it.state == State.QUEUED && (it.wait != Wait.WIFI || it.mobileDataOk) }
+                if (!serviceNeeded(list)) {
                     finish()
                 } else {
-                    val avg = if (running.isEmpty()) 0 else (running.sumOf { it.progress.toDouble() } / running.size * 100).toInt()
-                    val text = "${running.size} downloading" + if (queued > 0) ", $queued waiting" else ""
-                    getSystemService(NotificationManager::class.java).notify(ONGOING, build(text, avg, running.isEmpty()))
+                    val avg = if (active.isEmpty()) 0 else (active.sumOf { it.progress.toDouble() } / active.size * 100).toInt()
+                    val text = "${active.size} downloading" + if (queued > 0) ", $queued waiting" else ""
+                    getSystemService(NotificationManager::class.java).notify(ONGOING, build(text, avg, active.isEmpty()))
                 }
             }
         }
@@ -64,18 +69,21 @@ class DownloadService : Service() {
             getSystemService(NotificationManager::class.java).notify(FINISHED, n)
         }
         Downloads.resetBatch()
+        running = false
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        // Only if no newer start came in meanwhile; otherwise that start keeps the service going.
+        stopSelf(lastStartId)
     }
 
     /** Android 15+ ends dataSync services after about six hours; stop cleanly instead of being killed. */
     override fun onTimeout(startId: Int, fgsType: Int) {
+        running = false
         Downloads.stopAll()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
-    override fun onDestroy() { scope.cancel(); super.onDestroy() }
+    override fun onDestroy() { running = false; scope.cancel(); super.onDestroy() }
 
     private fun goForeground(n: Notification) {
         if (android.os.Build.VERSION.SDK_INT >= 29) startForeground(ONGOING, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -99,6 +107,10 @@ class DownloadService : Service() {
         const val DONE_CH = "done"
         const val ONGOING = 1
         const val FINISHED = 2
+
+        /** True from a start until the service stops itself; [Downloads] only starts it when this is false. */
+        @Volatile var running = false
+            private set
 
         fun channels(ctx: Context) {
             val nm = ctx.getSystemService(NotificationManager::class.java)

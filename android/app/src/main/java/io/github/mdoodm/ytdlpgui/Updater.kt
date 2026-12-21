@@ -182,7 +182,8 @@ object Updater {
     fun canInstall(ctx: Context) = ctx.packageManager.canRequestPackageInstalls()
 
     fun allowInstallsIntent(ctx: Context) =
-        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
 
     fun install(ctx: Context, file: File) {
         val installer = ctx.packageManager.packageInstaller

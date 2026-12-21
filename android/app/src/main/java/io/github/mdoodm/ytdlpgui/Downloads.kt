@@ -31,6 +31,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 enum class State { QUEUED, RUNNING, DONE, FAILED, STOPPED }
 
@@ -208,6 +209,23 @@ fun linksToAdd(text: String, clean: Boolean): List<NewLink> =
 /** What [Downloads.add] did: how many links it queued, and how many of those had tracking removed. */
 data class Added(val count: Int, val cleaned: Int)
 
+/**
+ * True while the download service has work: something running, or waiting for a turn or for yt-dlp. Rows waiting
+ * only for Wi-Fi don't count, so the service stops instead of sitting in the foreground until Android ends it. Pure.
+ */
+fun serviceNeeded(items: List<Item>): Boolean =
+    items.any { it.state == State.RUNNING || (it.state == State.QUEUED && (it.wait != Wait.WIFI || it.mobileDataOk)) }
+
+/** The first id for new history entries: after every id already used, so two runs can never collide. Pure. */
+fun firstHistoryId(now: Long, existing: List<HistoryEntry>): Long = maxOf(now, (existing.maxOfOrNull { it.id } ?: 0L) + 1)
+
+/** Writes [text] to [file] through a temporary file and a rename, so a crash mid-write never leaves half a file. */
+internal fun writeAtomically(file: File, text: String) {
+    val tmp = File(file.parentFile, file.name + ".tmp")
+    tmp.writeText(text)
+    if (!tmp.renameTo(file)) { tmp.delete(); error("Could not replace ${file.name}") }
+}
+
 /** Rows taken out of the queue, with where they were, so Undo can put them back. */
 data class Removal(val entries: List<Pair<Int, Item>>) {
     val size: Int get() = entries.size
@@ -248,7 +266,7 @@ object Downloads {
     private val _engineState = MutableStateFlow<EngineState>(EngineState.Starting)
     private val _batchDone = MutableStateFlow(0)
     private lateinit var app: Context
-    private var nextId = System.currentTimeMillis()
+    private val nextId = AtomicLong(System.currentTimeMillis())
     @Volatile private var engineReady = false
     @Volatile private var engineVersion = ""
     private val starting = AtomicBoolean(false)
@@ -274,6 +292,7 @@ object Downloads {
         app = ctx.applicationContext
         prefs = Prefs(app)
         History.init(app.filesDir)
+        historyId.set(firstHistoryId(System.currentTimeMillis(), History.entries.value))
         _hasCookies.value = cookiesFile.exists()
         restore()
         watchNetwork()
@@ -338,7 +357,7 @@ object Downloads {
         val waiting = _items.value.filter { it.state == State.QUEUED || it.state == State.RUNNING }.map { it.url }.toSet()
         val fresh = linksToAdd(text, prefs.cleanLinks).filter { it.url !in waiting }
         for (link in fresh) {
-            val item = Item(id = nextId++, url = link.url, choice = choice, seen = History.has(link.url))
+            val item = Item(id = nextId.getAndIncrement(), url = link.url, choice = choice, seen = History.has(link.url))
             _items.update { it + item }
             scope.launch { fetchMeta(item.id, link.url) }
         }
@@ -476,6 +495,11 @@ object Downloads {
         var running = _items.value.count { it.state == State.RUNNING }
         val queued = _items.value.filter { it.state == State.QUEUED }
         val held = queued.isNotEmpty() && prefs.wifiOnly && queued.any { !it.mobileDataOk } && !onWifi()
+        val ready = queued.filter { !held || it.mobileDataOk }
+        // Downloads only run inside the foreground service. Android 12+ refuses to start it while the app is in the
+        // background (Wi-Fi coming back with the app closed), so then nothing starts here: the rows keep waiting, and
+        // start when the app is next in the foreground (see onForeground).
+        if (ready.isNotEmpty() && running < prefs.parallel && !ensureService()) return
         for (item in queued) {
             if (held && !item.mobileDataOk) {
                 change(item.id) { it.copy(status = "Waiting for Wi‑Fi", wait = Wait.WIFI) }
@@ -487,10 +511,23 @@ object Downloads {
                 jobs[item.id] = scope.launch { run(item.id, item.url, item.choice) }
             }
         }
-        if (_items.value.any { it.state == State.RUNNING || (it.state == State.QUEUED && it.wait != Wait.WIFI) }) {
+    }
+
+    /** Starts [DownloadService] unless it already runs. False when Android won't let the app start it now. */
+    private fun ensureService(): Boolean {
+        if (DownloadService.running) return true
+        return try {
             ContextCompat.startForegroundService(app, Intent(app, DownloadService::class.java))
+            true
+        } catch (_: IllegalStateException) {
+            // ForegroundServiceStartNotAllowedException (Android 12+) is an IllegalStateException; so is a background
+            // start refused on older versions.
+            false
         }
     }
+
+    /** The app is in the foreground again: start whatever couldn't start while it was in the background. */
+    fun onForeground() { if (::prefs.isInitialized) pump() }
 
     fun resetBatch() { _batchDone.value = 0 }
 
@@ -517,7 +554,7 @@ object Downloads {
                 val uri = saveToDownloads(f, location)
                 if (f.extension.lowercase() in SUBS) continue   // subtitles sit next to the video; history lists the video
                 if (main == null || f.length() > main.first.length()) main = f to uri
-                History.add(HistoryEntry(id = historyId++, url = url, title = item?.title?.takeIf { single } ?: f.nameWithoutExtension,
+                History.add(HistoryEntry(id = historyId.getAndIncrement(), url = url, title = item?.title?.takeIf { single } ?: f.nameWithoutExtension,
                     thumb = item?.thumb?.takeIf { single }, finishedAt = System.currentTimeMillis(), size = f.length(),
                     name = f.name, uri = uri, location = location, choice = choice.encode()))
             }
@@ -540,7 +577,8 @@ object Downloads {
     private fun outputs(dir: File) = dir.walkTopDown().filter { it.isFile && it.extension.lowercase() !in SKIP }.sortedBy { it.path }.toList()
 
     private const val FOLDER = "Download/yt-dlp GUI"
-    private var historyId = System.currentTimeMillis()
+    /** Ids for new history entries; also media ids, resume keys and list keys, so they must never repeat. */
+    private val historyId = AtomicLong(System.currentTimeMillis())
     private val SKIP = setOf("part", "ytdl", "jpg", "jpeg", "webp", "png", "json", "temp", "tmp")
     private val SUBS = setOf("srt", "vtt", "ass", "ssa", "lrc", "ttml", "srv1", "srv2", "srv3", "json3")
     private val UNSAFE = Regex("""[\\:*?"<>|\u0000-\u001f]""")
@@ -628,7 +666,10 @@ object Downloads {
 
     // ---- persistence: waiting and interrupted links come back as stopped rows ----
 
-    private fun save() {
+    private val saveLock = Any()
+
+    /** One writer at a time, each writing the newest list, through a temporary file (see [writeAtomically]). */
+    private fun save() = synchronized(saveLock) {
         val arr = JSONArray()
         _items.value.forEach {
             arr.put(JSONObject().put("id", it.id).put("url", it.url).put("title", it.title).put("thumb", it.thumb)
@@ -636,7 +677,8 @@ object Downloads {
                 .put("choice", it.choice.encode()).put("seen", it.seen).put("files", it.files)
                 .put("error", it.failure?.raw).put("errorKind", it.failure?.kind?.name))
         }
-        runCatching { File(app.filesDir, "queue.json").writeText(arr.toString()) }
+        runCatching { writeAtomically(File(app.filesDir, "queue.json"), arr.toString()) }
+        Unit
     }
 
     private fun restore() {
@@ -667,7 +709,7 @@ object Downloads {
                     failure = failure,
                 )
             }
-            nextId = maxOf(nextId, (_items.value.maxOfOrNull { it.id } ?: 0L) + 1)
+            nextId.updateAndGet { maxOf(it, (_items.value.maxOfOrNull { i -> i.id } ?: 0L) + 1) }
         }
     }
 }

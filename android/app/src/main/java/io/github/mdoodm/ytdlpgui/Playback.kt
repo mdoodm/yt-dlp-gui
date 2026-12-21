@@ -186,12 +186,15 @@ object MediaItems {
         .setMediaType(if (MediaKind.isVideo(e.name)) MediaMetadata.MEDIA_TYPE_VIDEO else MediaMetadata.MEDIA_TYPE_MUSIC)
         .build()
 
-    /** Turns requested items into playable ones: content URI, side-car subtitles and metadata from history. */
+    /**
+     * Turns requested items into playable ones: content URI, side-car subtitles and metadata from history. Items that
+     * aren't in history are dropped: they have no file, and any app can send one through the exported session.
+     */
     fun resolve(ctx: Context, items: List<MediaItem>): List<MediaItem> {
         val byId = History.entries.value.associateBy { it.id.toString() }
         val subs by lazy { subtitleFiles(ctx) }
-        return items.map { item ->
-            val e = byId[item.mediaId] ?: return@map item
+        return items.mapNotNull { item ->
+            val e = byId[item.mediaId] ?: return@mapNotNull null
             val sidecars = if (MediaKind.isVideo(e.name)) Sidecars.pick(e.location, e.name, subs) else emptyList()
             MediaItem.Builder()
                 .setMediaId(item.mediaId)

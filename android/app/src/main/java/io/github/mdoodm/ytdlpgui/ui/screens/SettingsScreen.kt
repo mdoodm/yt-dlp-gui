@@ -175,7 +175,10 @@ private fun TopLevel(padding: PaddingValues, state: androidx.compose.foundation.
                                 "Allow background downloads",
                                 supporting = "Your phone may pause downloads when the screen is off." +
                                     if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) " On Samsung, set battery use to Unrestricted." else "",
-                                onClick = { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))) },
+                                onClick = {
+                                    ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NO_USER_ACTION))
+                                },
                             )
                             TopRow.YtDlp -> YtDlpRow()
                             TopRow.YtDlpAuto -> Column(RowInset) { SwitchRow("Update yt-dlp automatically", auto, { auto = it; p.autoUpdate = it }) }
