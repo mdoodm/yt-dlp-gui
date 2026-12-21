@@ -177,11 +177,54 @@ class Prefs(ctx: Context) {
     var lastUpdate: Long
         get() = sp.getLong("last_update", 0)
         set(v) = sp.edit().putLong("last_update", v).apply()
+    /** Sharing a link shows the quality sheet; when off, the link is added with [defaultChoice] at once. Settings shows the switch. */
+    var askOnShare: Boolean
+        get() = sp.getBoolean("ask_on_share", true)
+        set(v) = sp.edit().putBoolean("ask_on_share", v).apply()
+    /** The share sheet has already asked for the notification permission once, so it doesn't ask on every share. */
+    var notifyAsked: Boolean
+        get() = sp.getBoolean("notify_asked", false)
+        set(v) = sp.edit().putBoolean("notify_asked", v).apply()
+}
+
+private val LINK = Regex("""https?://[^\s<>"']+""")
+
+/** Links in shared or pasted text, in order, without duplicates or trailing punctuation. Pure. */
+fun findLinks(text: String): List<String> =
+    LINK.findAll(text).map { it.value.trimEnd('.', ',', ')') }.distinct().toList()
+
+/** Rows taken out of the queue, with where they were, so Undo can put them back. */
+data class Removal(val entries: List<Pair<Int, Item>>) {
+    val size: Int get() = entries.size
+    fun isEmpty() = entries.isEmpty()
+}
+
+/** Pure list edits behind Remove, Clear finished and Undo. */
+object QueueEdit {
+    /** Splits [list] into what stays and a [Removal] of the rows matching [drop]. */
+    fun take(list: List<Item>, drop: (Item) -> Boolean): Pair<List<Item>, Removal> {
+        val gone = list.withIndex().filter { drop(it.value) }.map { it.index to it.value }
+        return list.filterNot(drop) to Removal(gone)
+    }
+
+    /**
+     * Puts removed rows back at their old positions (clamped to the list), skipping any id already present.
+     * [revive] adjusts a row as it comes back (a row removed while running can't resume mid-way).
+     */
+    fun putBack(list: List<Item>, removal: Removal, revive: (Item) -> Item = { it }): List<Item> {
+        val out = list.toMutableList()
+        val ids = list.mapTo(HashSet()) { it.id }
+        for ((index, item) in removal.entries.sortedBy { it.first }) {
+            if (item.id in ids) continue
+            out.add(index.coerceIn(0, out.size), revive(item))
+            ids += item.id
+        }
+        return out
+    }
 }
 
 /** The queue, the yt-dlp engine and everything that touches them. One instance per process. */
 object Downloads {
-    private val LINK = Regex("""https?://[^\s<>"']+""")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val jobs = ConcurrentHashMap<Long, Job>()
     private val metaGate = Semaphore(2)
@@ -272,7 +315,7 @@ object Downloads {
     /** Tries to start yt-dlp again after it failed (the Queue strip's "Try again"). Does nothing otherwise. */
     fun restartEngine() { if (_engineState.value is EngineState.Failed) startEngine() }
 
-    fun links(text: String): List<String> = LINK.findAll(text).map { it.value.trimEnd('.', ',', ')') }.distinct().toList()
+    fun links(text: String): List<String> = findLinks(text)
 
     fun add(text: String, choice: Choice = prefs.defaultChoice): Int {
         val waiting = _items.value.filter { it.state == State.QUEUED || it.state == State.RUNNING }.map { it.url }.toSet()
@@ -327,8 +370,36 @@ object Downloads {
         save(); pump()
     }
     fun stopAll() = _items.value.forEach { stop(it.id) }
-    fun remove(id: Long) { stop(id); _items.update { l -> l.filter { it.id != id } }; save() }
-    fun clearFinished() { _items.update { l -> l.filter { it.state != State.DONE } }; save() }
+    /** Removes a row (stopping it first if it runs) and returns what Undo needs to put it back. */
+    fun remove(id: Long): Removal {
+        val before = _items.value.firstOrNull { it.id == id } ?: return Removal(emptyList())
+        stop(id)
+        var removal = Removal(emptyList())
+        _items.update { l -> QueueEdit.take(l) { it.id == id }.also { removal = it.second }.first }
+        save()
+        // Keep the row as it was before Stop, so Undo can tell a waiting or running row from a stopped one.
+        return Removal(removal.entries.map { (i, _) -> i to before })
+    }
+
+    /** Removes every finished row and returns them for Undo. */
+    fun clearFinished(): Removal {
+        var removal = Removal(emptyList())
+        _items.update { l -> QueueEdit.take(l) { it.state == State.DONE }.also { removal = it.second }.first }
+        save()
+        return removal
+    }
+
+    /**
+     * Undo for [remove] and [clearFinished]: the rows come back where they were with the same state and choice.
+     * A row that was waiting or running goes back in line (a stopped download can't resume mid-file).
+     */
+    fun undoRemove(removal: Removal) {
+        if (removal.isEmpty()) return
+        _items.update { l ->
+            QueueEdit.putBack(l, removal) { if (it.state == State.RUNNING || it.state == State.QUEUED) requeued(it) else it }
+        }
+        save(); kick()
+    }
 
     // ---- Wi-Fi only ----
 
