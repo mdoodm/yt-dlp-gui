@@ -2,7 +2,6 @@ package io.github.mdoodm.ytdlpgui.ui
 
 import android.content.Context
 import android.widget.Toast
-import androidx.compose.foundation.border
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
@@ -17,7 +16,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -86,13 +84,12 @@ fun ProvideFeedback(host: SnackbarHostState = remember { SnackbarHostState() }, 
     CompositionLocalProvider(LocalFeedback provides feedback, content = content)
 }
 
-/** The snackbar host, styled for the app: Raised2 with a Line edge, Ink text (13.91:1), Signal action (6.79:1). */
+/** The snackbar host, styled for the app: Raised2, Ink text (13.91:1), Signal action (6.79:1). */
 @Composable
 fun FeedbackHost(modifier: Modifier = Modifier, host: SnackbarHostState = checkNotNull(LocalFeedback.current) { "FeedbackHost needs ProvideFeedback" }.host) =
     SnackbarHost(host, modifier) { data ->
         Snackbar(
             data,
-            modifier = Modifier.border(1.dp, Palette.Line, MaterialTheme.shapes.medium),
             shape = MaterialTheme.shapes.medium,
             containerColor = Palette.Raised2, contentColor = Palette.Ink,
             actionColor = Palette.Signal, actionContentColor = Palette.Signal, dismissActionContentColor = Palette.Ink2,
@@ -109,8 +106,8 @@ suspend fun SnackbarHostState.showMessage(text: String, actionLabel: String? = n
     )
 }
 
-/** "Removed. Undo" (Short, no dismiss button); calls [onUndo] when Undo is tapped. */
+/** "Removed. Undo" (Long, about 10 s, so Undo can be reached; no dismiss button); calls [onUndo] when Undo is tapped. */
 suspend fun SnackbarHostState.showUndo(text: String = "Removed.", actionLabel: String = "Undo", onUndo: () -> Unit) {
     currentSnackbarData?.dismiss()
-    if (showSnackbar(text, actionLabel, withDismissAction = false, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) onUndo()
+    if (showSnackbar(text, actionLabel, withDismissAction = false, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) onUndo()
 }
