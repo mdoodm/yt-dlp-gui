@@ -80,6 +80,7 @@ import io.github.mdoodm.ytdlpgui.ui.SectionRule
 import io.github.mdoodm.ytdlpgui.ui.SwitchRow
 import io.github.mdoodm.ytdlpgui.ui.Term
 import io.github.mdoodm.ytdlpgui.ui.TextKey
+import io.github.mdoodm.ytdlpgui.ui.thumbBitmap
 import kotlinx.coroutines.delay
 
 /** Current position of [player], polled while the composable is on screen. */
