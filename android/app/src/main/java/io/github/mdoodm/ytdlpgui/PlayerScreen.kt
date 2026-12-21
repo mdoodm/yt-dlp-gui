@@ -261,7 +261,8 @@ fun PlayerScreen(onCollapse: () -> Unit, onPip: () -> Unit, onFullscreen: () -> 
     val now by Playback.now.collectAsState()
     val player by Playback.controller.collectAsState()
     val history by History.entries.collectAsState()
-    val entry = history.firstOrNull { it.id == now.id }
+    val folder by FolderMedia.entries.collectAsState()
+    val entry = history.firstOrNull { it.id == now.id } ?: folder.firstOrNull { it.id == now.id }
     val ratio = PlayerLayout.ratio(now.video, now.videoWidth, now.videoHeight)
     BoxWithConstraints(Modifier.fillMaxSize().background(Palette.Ground).windowInsetsPadding(Bars)) {
         val windowW = maxWidth.value

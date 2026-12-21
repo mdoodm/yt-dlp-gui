@@ -163,6 +163,16 @@ object HistoryFormat {
     fun meta(e: HistoryEntry, zone: java.time.ZoneId = java.time.ZoneId.systemDefault(), locale: java.util.Locale = java.util.Locale.getDefault()): String =
         listOfNotNull(e.size.takeIf { it > 0 }?.let(::fmtSize), Choice.decode(e.choice)?.label, time(e.finishedAt, zone, locale)).joinToString(", ")
 
+    /**
+     * "412 MB, Playlist, 14 Dec" for a file found in the download folder: size (when known), its subfolder (when it
+     * isn't the top folder) and the day it was last changed.
+     */
+    fun folderMeta(e: HistoryEntry, now: Long, zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+                   locale: java.util.Locale = java.util.Locale.getDefault()): String {
+        val sub = e.location.trim('/').removePrefix(FolderScan.ROOT).trim('/').takeIf { it.isNotEmpty() }
+        return listOfNotNull(e.size.takeIf { it > 0 }?.let(::fmtSize), sub, dayLabel(e.finishedAt, now, zone, locale)).joinToString(", ")
+    }
+
     /** Consecutive entries grouped under their day label, keeping the list order (newest first). */
     fun groupByDay(list: List<HistoryEntry>, now: Long, zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
                    locale: java.util.Locale = java.util.Locale.getDefault()): List<Pair<String, List<HistoryEntry>>> {

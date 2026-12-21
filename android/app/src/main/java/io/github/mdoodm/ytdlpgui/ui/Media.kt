@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Size
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -17,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.mdoodm.ytdlpgui.fileExists
 import kotlinx.coroutines.Dispatchers
@@ -53,13 +55,18 @@ internal fun shareFile(ctx: Context, u: String, title: String?, onMessage: (Stri
 
 private val thumbCache = android.util.LruCache<String, Bitmap>(40)
 
-/** A download's thumbnail from the web, cached; null until loaded or when there is none. */
+/**
+ * A thumbnail, cached; null until loaded or when there is none. [url] is a web address (a download's thumbnail) or a
+ * content:// file, whose frame or cover art MediaStore makes.
+ */
 @Composable
 internal fun thumbBitmap(url: String?): Bitmap? {
+    val ctx = LocalContext.current.applicationContext
     val bmp by produceState<Bitmap?>(url?.let { thumbCache.get(it) }, url) {
         value = if (url == null) null else thumbCache.get(url) ?: withContext(Dispatchers.IO) {
             runCatching {
-                URL(url).openStream().use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = 2 }) }
+                if (url.startsWith("content:")) ctx.contentResolver.loadThumbnail(Uri.parse(url), Size(176, 100), null)
+                else URL(url).openStream().use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = 2 }) }
             }.getOrNull()?.also { thumbCache.put(url, it) }
         }
     }

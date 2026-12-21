@@ -100,7 +100,9 @@ class PlaybackService : MediaSessionService() {
         @OptIn(UnstableApi::class)
         override fun onPlaybackResumption(mediaSession: MediaSession, controller: MediaSession.ControllerInfo):
             ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
-            val q = PlayQueue.resume(History.entries.value, ResumePositions.lastPlayed())
+            val last = ResumePositions.lastPlayed()
+            if (last != null && last < 0 && FolderMedia.entries.value.isEmpty()) FolderMedia.refreshNow(this@PlaybackService)
+            val q = PlayQueue.resume(FolderMedia.all(), last)
                 ?: return Futures.immediateFailedFuture(UnsupportedOperationException("Nothing to resume"))
             val startId = q.items[q.start].id
             val items = MediaItems.resolve(this@PlaybackService, q.items.map(MediaItems::request))

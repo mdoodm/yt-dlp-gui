@@ -99,7 +99,7 @@ object Playback {
         val app = ctx.applicationContext
         scope.launch {
             if (!withContext(Dispatchers.IO) { fileExists(app, Uri.parse(e.uri)) }) { onError("That file was moved or deleted."); return@launch }
-            val q = PlayQueue.build(History.entries.value, e.id) ?: run { onError("This file can't be played here."); return@launch }
+            val q = PlayQueue.build(FolderMedia.all(), e.id) ?: run { onError("This file can't be played here."); return@launch }
             val c = await(app) ?: run { onError("The player couldn't start. Try again."); return@launch }
             c.setMediaItems(q.items.map(MediaItems::request), q.start, ResumePositions.get(e.id))
             c.prepare()
@@ -154,7 +154,7 @@ object Playback {
         val md = c.mediaMetadata
         val t = c.currentTracks
         val size = c.videoSize
-        val entryName = History.entries.value.firstOrNull { it.id.toString() == item.mediaId }?.name.orEmpty()
+        val entryName = FolderMedia.find(item.mediaId.toLongOrNull())?.name.orEmpty()
         _now.value = NowPlaying(
             id = item.mediaId.toLongOrNull() ?: -1,
             title = (md.title ?: item.mediaMetadata.title)?.toString() ?: "",
@@ -187,11 +187,14 @@ object MediaItems {
         .build()
 
     /**
-     * Turns requested items into playable ones: content URI, side-car subtitles and metadata from history. Items that
-     * aren't in history are dropped: they have no file, and any app can send one through the exported session.
+     * Turns requested items into playable ones: content URI, side-car subtitles and metadata from history or the
+     * folder scan ([FolderMedia]). Other ids are dropped: they have no file, and any app can send one through the
+     * exported session.
      */
     fun resolve(ctx: Context, items: List<MediaItem>): List<MediaItem> {
-        val byId = History.entries.value.associateBy { it.id.toString() }
+        // The service can start before the UI has scanned the folder.
+        if (items.any { it.mediaId.toLongOrNull()?.let { id -> id < 0 } == true } && FolderMedia.entries.value.isEmpty()) FolderMedia.refreshNow(ctx)
+        val byId = FolderMedia.all().associateBy { it.id.toString() }
         val subs by lazy { subtitleFiles(ctx) }
         return items.mapNotNull { item ->
             val e = byId[item.mediaId] ?: return@mapNotNull null
@@ -209,7 +212,8 @@ object MediaItems {
 
     /**
      * Subtitle files this app saved under Downloads/yt-dlp GUI, found with one MediaStore query. History only
-     * lists the video, but the subtitles were saved next to it with the same base name.
+     * lists the video, but the subtitles were saved next to it with the same base name. (Other apps' subtitle files
+     * aren't media, so MediaStore doesn't show them.)
      */
     private fun subtitleFiles(ctx: Context): List<SubtitleCandidate> = runCatching {
         val out = ArrayList<SubtitleCandidate>()

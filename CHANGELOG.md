@@ -2,6 +2,11 @@
 
 Desktop versions are tagged `vX.Y.Z` (Windows, Linux script and Flatpak). The Android app has its own version, tagged `android-vX.Y.Z`.
 
+## Android 1.4.0
+
+### Added
+- **Other media in the download folder.** History has a new section, "Also in this folder". It lists audio and video in Downloads › yt-dlp GUI and its subfolders that aren't in History: files you removed from the list, or files another app saved there. Tap a file to play it in the player, with the same queue, mini-player and picture-in-picture. Open with and Share work too. Seeing other apps' files needs the music and video read permission, which the app asks for only when you tap "Show them".
+
 ## Desktop 1.4.1
 
 ### Added
