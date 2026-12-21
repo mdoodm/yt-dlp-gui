@@ -29,6 +29,12 @@ data class PlayQueue(val items: List<HistoryEntry>, val start: Int) {
             val start = items.indexOfFirst { it.id == startId }
             return if (start < 0) null else PlayQueue(items, start)
         }
+
+        /**
+         * The queue to resume after playback stopped (a Bluetooth or headset Play with nothing loaded): the
+         * whole history again, starting at the item played last. Null when nothing was played or it is gone.
+         */
+        fun resume(entries: List<HistoryEntry>, lastId: Long?): PlayQueue? = lastId?.let { build(entries, it) }
     }
 }
 
@@ -72,14 +78,31 @@ class ResumeBook(private val max: Int = 300) {
     }
 }
 
-/** [ResumeBook] kept in files/resume.json. Used by the playback service and the UI in the same process. */
+/**
+ * [ResumeBook] kept in files/resume.json, plus the item played last in files/last_played (for playback
+ * resumption). Used by the playback service and the UI in the same process.
+ */
 object ResumePositions {
     private var file: File? = null
+    private var lastFile: File? = null
     private var book = ResumeBook()
+    private var last: Long? = null
 
     @Synchronized fun init(dir: File) {
         file = File(dir, "resume.json")
+        lastFile = File(dir, "last_played")
         book = file?.takeIf { it.exists() }?.let { runCatching { ResumeBook.decode(it.readText()) }.getOrNull() } ?: ResumeBook()
+        last = lastFile?.takeIf { it.exists() }?.let { runCatching { it.readText().trim().toLong() }.getOrNull() }
+    }
+
+    /** The history id of the item played last, or null. */
+    @Synchronized fun lastPlayed(): Long? = last
+
+    @Synchronized fun setLastPlayed(id: Long) {
+        if (last == id) return
+        last = id
+        val f = lastFile ?: return
+        runCatching { val tmp = File(f.parentFile, f.name + ".tmp"); tmp.writeText(id.toString()); tmp.renameTo(f) }
     }
 
     @Synchronized fun get(id: Long) = book.get(id)

@@ -67,6 +67,19 @@ class PlaybackService : MediaSessionService() {
     private val callback = object : MediaSession.Callback {
         override fun onAddMediaItems(mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<MediaItem>):
             ListenableFuture<MutableList<MediaItem>> = Futures.immediateFuture(MediaItems.resolve(this@PlaybackService, mediaItems).toMutableList())
+
+        /**
+         * Play with nothing loaded (a Bluetooth or headset Play button after the queue was cleared): start the
+         * whole history again at the item played last, where it was left. Fails when there is nothing to resume.
+         */
+        @OptIn(UnstableApi::class)
+        override fun onPlaybackResumption(mediaSession: MediaSession, controller: MediaSession.ControllerInfo):
+            ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val q = PlayQueue.resume(History.entries.value, ResumePositions.lastPlayed())
+                ?: return Futures.immediateFailedFuture(UnsupportedOperationException("Nothing to resume"))
+            val items = MediaItems.resolve(this@PlaybackService, q.items.map(MediaItems::request))
+            return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(items, q.start, ResumePositions.get(q.items[q.start].id)))
+        }
     }
 
     private fun snapshot(p: Player) {
@@ -105,6 +118,7 @@ class PlaybackService : MediaSessionService() {
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) ResumePositions.finish(prev) else saveLast()
             }
             lastId = mediaItem?.mediaId?.toLongOrNull(); lastPos = 0; lastDur = 0
+            lastId?.let { ResumePositions.setLastPlayed(it) }
             // The first item's start position comes with setMediaItems; later items resume here.
             val id = lastId
             if (id != null && reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED && reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {

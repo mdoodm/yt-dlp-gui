@@ -1,13 +1,14 @@
 package io.github.mdoodm.ytdlpgui
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityManager
 import androidx.annotation.OptIn
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -16,27 +17,38 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SwipeToDismissBox
@@ -44,6 +56,7 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -58,13 +71,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Player
@@ -72,16 +91,29 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import io.github.mdoodm.ytdlpgui.ui.Actions
-import io.github.mdoodm.ytdlpgui.ui.DataMono
+import io.github.mdoodm.ytdlpgui.ui.IconKey
+import io.github.mdoodm.ytdlpgui.ui.MenuAction
 import io.github.mdoodm.ytdlpgui.ui.OptionChip
-import io.github.mdoodm.ytdlpgui.ui.OutlineKey
-import io.github.mdoodm.ytdlpgui.ui.Panel
-import io.github.mdoodm.ytdlpgui.ui.SectionRule
-import io.github.mdoodm.ytdlpgui.ui.SwitchRow
-import io.github.mdoodm.ytdlpgui.ui.Term
-import io.github.mdoodm.ytdlpgui.ui.TextKey
+import io.github.mdoodm.ytdlpgui.ui.OverflowMenu
+import io.github.mdoodm.ytdlpgui.ui.Palette
+import io.github.mdoodm.ytdlpgui.ui.Space
+import io.github.mdoodm.ytdlpgui.ui.appType
+import io.github.mdoodm.ytdlpgui.ui.keepScreenOn
+import io.github.mdoodm.ytdlpgui.ui.pathIcon
+import io.github.mdoodm.ytdlpgui.ui.shareFile
 import io.github.mdoodm.ytdlpgui.ui.thumbBitmap
 import kotlinx.coroutines.delay
+
+/** Material "picture in picture" and "fullscreen" glyphs; the app ships no drawables for them. */
+private val PipIcon: ImageVector by lazy {
+    pathIcon("Pip", "M19,11h-8v6h8v-6zM23,19L23,4.98C23,3.88 22.1,3 21,3L3,3c-1.1,0 -2,0.88 -2,1.98L1,19c0,1.1 0.9,2 2,2h18c1.1,0 2,-0.9 2,-2zM21,19.02L3,19.02L3,4.97h18v14.05z")
+}
+private val FullscreenIcon: ImageVector by lazy {
+    pathIcon("Fullscreen", "M7,14H5v5h5v-2H7v-3zM5,10h2V7h3V5H5v5zM17,17h-3v2h5v-5h-2v3zM14,5v2h3v3h2V5h-5z")
+}
+
+/** Controls stay clear of the bars and cut-outs; the keyboard never shows over the player, so it is left out. */
+private val Safe: WindowInsets @Composable get() = WindowInsets.systemBars.union(WindowInsets.displayCutout)
 
 /** Current position of [player], polled while the composable is on screen. */
 @Composable
@@ -92,10 +124,13 @@ private fun rememberPosition(player: Player?, everyMs: Long = 500): Long {
     return pos
 }
 
-/** Video from the player, with subtitles drawn by Media3. Detaching it never pauses playback; audio carries on. */
+/**
+ * Video from the player at its original aspect ratio, with subtitles drawn by Media3. Detaching it never pauses
+ * playback; audio carries on. The screen stays awake only while [playing].
+ */
 @OptIn(UnstableApi::class)
 @Composable
-fun VideoSurface(player: Player?, modifier: Modifier = Modifier) {
+fun VideoSurface(player: Player?, playing: Boolean, modifier: Modifier = Modifier) {
     AndroidView(
         factory = { ctx ->
             PlayerView(ctx).apply {
@@ -104,52 +139,54 @@ fun VideoSurface(player: Player?, modifier: Modifier = Modifier) {
                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                 setShutterBackgroundColor(android.graphics.Color.BLACK)
                 setKeepContentOnPlayerReset(true)
-                keepScreenOn = true
             }
         },
-        update = { it.player = player },
-        onRelease = { it.player = null },
-        modifier = modifier.background(Color.Black),
+        update = { it.player = player; it.keepScreenOn = keepScreenOn(video = true, playing = playing) },
+        onRelease = { it.player = null; it.keepScreenOn = false },
+        modifier = modifier.background(Palette.Ground),
     )
 }
 
 /** Embedded cover art if the file has one, else the download's thumbnail, else a note symbol. */
 @Composable
-private fun Artwork(now: NowPlaying, modifier: Modifier = Modifier, iconSize: Int = 56) {
+private fun Artwork(now: NowPlaying, modifier: Modifier = Modifier, iconSize: Dp = 56.dp) {
     val embedded: Bitmap? = remember(now.artwork) { now.artwork?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() } }
     val bmp = embedded ?: thumbBitmap(now.thumb)
-    Box(modifier.background(Term.PanelHigh), contentAlignment = Alignment.Center) {
+    Box(modifier.background(Palette.Raised2), contentAlignment = Alignment.Center) {
         if (bmp != null) Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Icon(painterResource(R.drawable.ic_music), null, Modifier.size(iconSize.dp), tint = Term.Dim)
+        else Icon(painterResource(R.drawable.ic_music), null, Modifier.size(iconSize), tint = Palette.Ink2)
     }
 }
 
+/** 48 dp icon button for a drawable glyph. [label] is what TalkBack says. */
 @Composable
-private fun PlayerIcon(icon: Int, label: String, onClick: () -> Unit, enabled: Boolean = true, tint: Color = Term.White) =
-    IconButton(onClick, enabled = enabled, modifier = Modifier.size(48.dp)) {
-        Icon(painterResource(icon), contentDescription = label, tint = if (enabled) tint else Term.Dim.copy(alpha = 0.5f))
+private fun PlayerIcon(icon: Int, label: String, onClick: () -> Unit, enabled: Boolean = true, tint: Color = Palette.Ink) =
+    IconButton(onClick, Modifier.size(Space.Touch), enabled = enabled,
+        colors = IconButtonDefaults.iconButtonColors(contentColor = tint, disabledContentColor = Palette.Ink2.copy(alpha = 0.5f))) {
+        Icon(painterResource(icon), contentDescription = label)
     }
 
-/** ±10 s skip: a round key with the amount in Plex Mono. */
+/** ±10 s skip: a round 48 dp key with the amount in the readout face. */
 @Composable
 private fun SkipKey(text: String, label: String, onClick: () -> Unit) =
-    Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClickLabel = label, role = Role.Button, onClick = onClick)
+    Box(Modifier.size(Space.Touch).clip(CircleShape).clickable(role = Role.Button, onClick = onClick)
         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-        Text(text, fontFamily = DataMono, style = MaterialTheme.typography.labelLarge, color = Term.White)
+        Text(text, style = MaterialTheme.appType.readout, color = Palette.Ink, modifier = Modifier.clearAndSetSemantics { })
     }
 
+/** The primary transport key: a Signal disc, 56 dp in the full player (never under 48 dp). */
 @Composable
-private fun PlayKey(playing: Boolean, size: Int = 64) =
-    Box(Modifier.size(size.dp).clip(CircleShape).background(Term.Blue)
-        .clickable(onClickLabel = if (playing) "Pause" else "Play", role = Role.Button) { Playback.togglePlay() }
+private fun PlayKey(playing: Boolean, size: Dp = 56.dp) =
+    Box(Modifier.size(size.coerceAtLeast(Space.Touch)).clip(CircleShape).background(Palette.Signal)
+        .clickable(role = Role.Button) { Playback.togglePlay() }
         .semantics { contentDescription = if (playing) "Pause" else "Play" },
         contentAlignment = Alignment.Center) {
-        Icon(painterResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play), null, Modifier.size((size / 2).dp), tint = Term.Black)
+        Icon(painterResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play), null, Modifier.size(size / 2), tint = Palette.Ground)
     }
 
-/** Seek bar with elapsed and total time. Dragging only seeks when released. */
+/** Seek bar with elapsed and total time in [timeStyle]. Dragging only seeks when released. */
 @Composable
-private fun SeekBar(player: Player?, durationMs: Long, modifier: Modifier = Modifier) {
+private fun SeekBar(player: Player?, durationMs: Long, modifier: Modifier = Modifier, timeStyle: TextStyle = MaterialTheme.appType.readout) {
     val pos = rememberPosition(player)
     var drag by remember { mutableStateOf<Float?>(null) }
     val dur = durationMs.coerceAtLeast(0)
@@ -158,98 +195,168 @@ private fun SeekBar(player: Player?, durationMs: Long, modifier: Modifier = Modi
         Slider(
             value = frac, onValueChange = { drag = it }, enabled = dur > 0,
             onValueChangeFinished = { drag?.let { player?.seekTo((it * dur).toLong()) }; drag = null },
-            colors = SliderDefaults.colors(thumbColor = Term.Blue, activeTrackColor = Term.Blue, inactiveTrackColor = Term.Rule),
-            modifier = Modifier.fillMaxWidth().semantics { stateDescription = "${TimeFmt.clock(pos)} of ${TimeFmt.clock(durationMs)}" },
+            colors = SliderDefaults.colors(thumbColor = Palette.Signal, activeTrackColor = Palette.Signal, inactiveTrackColor = Palette.Line,
+                activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent),
+            modifier = Modifier.fillMaxWidth().semantics {
+                contentDescription = "Position"
+                stateDescription = "${TimeFmt.clock(pos)} of ${TimeFmt.clock(durationMs)}"
+            },
         )
-        Row(Modifier.fillMaxWidth()) {
-            Text(TimeFmt.clock(drag?.let { (it * dur).toLong() } ?: pos), fontFamily = DataMono, color = Term.Dim, style = MaterialTheme.typography.bodySmall)
+        // The slider already says where playback is, so TalkBack skips these.
+        Row(Modifier.fillMaxWidth().clearAndSetSemantics { }) {
+            Text(TimeFmt.clock(drag?.let { (it * dur).toLong() } ?: pos), style = timeStyle, color = Palette.Ink2)
             Spacer(Modifier.weight(1f))
-            Text(TimeFmt.clock(durationMs), fontFamily = DataMono, color = Term.Dim, style = MaterialTheme.typography.bodySmall)
+            Text(TimeFmt.clock(durationMs), style = timeStyle, color = Palette.Ink2)
         }
     }
 }
 
+/** ⟲10 · ⏮ · ⏯ · ⏭ · 10⟳, as in the review's wireframe. */
 @Composable
-private fun TransportRow(now: NowPlaying, player: Player?) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-        PlayerIcon(R.drawable.ic_skip_previous, "Previous", { player?.seekToPrevious() })
+private fun TransportRow(now: NowPlaying, player: Player?, modifier: Modifier = Modifier, arrangement: Arrangement.Horizontal = Arrangement.SpaceEvenly) {
+    Row(modifier, horizontalArrangement = arrangement, verticalAlignment = Alignment.CenterVertically) {
         SkipKey("-10", "Back 10 seconds") { player?.seekBack() }
+        PlayerIcon(R.drawable.ic_skip_previous, "Previous", { player?.seekToPrevious() })
         PlayKey(now.playing)
-        SkipKey("+10", "Forward 10 seconds") { player?.seekForward() }
         PlayerIcon(R.drawable.ic_skip_next, "Next", { player?.seekToNextMediaItem() }, enabled = now.hasNext)
+        SkipKey("+10", "Forward 10 seconds") { player?.seekForward() }
     }
 }
 
-/** Full player: video or artwork, title, seek bar, transport, speed, subtitles, picture-in-picture and fullscreen. */
+/** Speed as one chip that opens a menu, instead of seven chips. */
 @Composable
-fun PlayerScreen(onHide: () -> Unit, onPip: () -> Unit, onFullscreen: () -> Unit) {
+private fun SpeedChip(speed: Float) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        OptionChip(TimeFmt.speed(speed), selected = speed != 1f, onClick = { open = true }, mono = true,
+            modifier = Modifier.semantics { contentDescription = "Playback speed, ${TimeFmt.speed(speed)}" })
+        DropdownMenu(open, { open = false }, shape = MaterialTheme.shapes.medium, containerColor = Palette.Raised2) {
+            TimeFmt.SPEEDS.forEach { s ->
+                DropdownMenuItem(
+                    text = { Text(TimeFmt.speed(s), style = MaterialTheme.appType.tabular) },
+                    onClick = { open = false; Playback.setSpeed(s) },
+                    leadingIcon = { if (s == speed) Icon(Icons.Filled.Check, contentDescription = "Current") else Spacer(Modifier.size(24.dp)) },
+                    colors = MenuDefaults.itemColors(textColor = Palette.Ink, leadingIconColor = Palette.Signal),
+                )
+            }
+        }
+    }
+}
+
+/** "youtube.com · 720p · 412 MB" for the item playing, from its history entry. */
+private fun metaLine(now: NowPlaying, e: HistoryEntry?): String = listOfNotNull(
+    e?.url?.let { runCatching { Uri.parse(it).host?.removePrefix("www.") }.getOrNull() }?.takeIf { it.isNotBlank() },
+    if (now.video && now.videoHeight > 0) "${minOf(now.videoWidth, now.videoHeight).takeIf { it > 0 } ?: now.videoHeight}p" else null,
+    e?.size?.takeIf { it > 0 }?.let(::fmtSize),
+).joinToString(" · ")
+
+/**
+ * The full player: collapse, picture-in-picture and a menu on top; the video at its original aspect ratio
+ * (letterboxed on Ground) or the cover art; title, details, seek bar, transport and chips. Controls sit inside the
+ * system bars and cut-outs. [onMessage] shows a snackbar.
+ */
+@Composable
+fun PlayerScreen(onCollapse: () -> Unit, onPip: () -> Unit, onFullscreen: () -> Unit, onMessage: (String) -> Unit) {
+    val ctx = LocalContext.current
     val now by Playback.now.collectAsState()
     val player by Playback.controller.collectAsState()
-    Column(Modifier.fillMaxSize().background(Term.Black).statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState())) {
-        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onHide, Modifier.size(48.dp)) { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Hide player", tint = Term.White) }
-            Text("Now playing", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+    val history by History.entries.collectAsState()
+    val entry = history.firstOrNull { it.id == now.id }
+    val title = now.title.ifBlank { "this item" }
+    Column(Modifier.fillMaxSize().background(Palette.Ground).windowInsetsPadding(Safe).verticalScroll(rememberScrollState())) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = Space.XS), verticalAlignment = Alignment.CenterVertically) {
+            IconKey(Icons.Filled.KeyboardArrowDown, "Collapse player", onCollapse, tint = Palette.Ink)
+            Spacer(Modifier.weight(1f))
+            if (now.video) IconKey(PipIcon, "Picture in picture", onPip, tint = Palette.Ink)
+            OverflowMenu(
+                listOf(
+                    MenuAction("Share", { entry?.let { e -> if (gone(ctx, e)) onMessage(GONE) else shareFile(ctx, e.uri, e.title) } }, enabled = entry != null),
+                    MenuAction("Open with…", { entry?.let { e -> openWith(ctx, e, onMessage) } }, enabled = entry != null),
+                    MenuAction("Close player", { Playback.close() }),
+                ),
+                contentDescription = "More for $title",
+            )
         }
-        val ratio = if (now.video && now.videoWidth > 0 && now.videoHeight > 0) (now.videoWidth.toFloat() / now.videoHeight).coerceIn(0.5f, 2.4f) else if (now.video) 16f / 9 else 1f
-        Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().aspectRatio(ratio).clip(RoundedCornerShape(16.dp))
-            .border(BorderStroke(1.dp, Term.Rule), RoundedCornerShape(16.dp))) {
-            if (now.video) VideoSurface(player, Modifier.fillMaxSize()) else Artwork(now, Modifier.fillMaxSize(), iconSize = 96)
+        val ratio = when {
+            now.video && now.videoWidth > 0 && now.videoHeight > 0 -> (now.videoWidth.toFloat() / now.videoHeight).coerceIn(0.5f, 2.4f)
+            now.video -> 16f / 9
+            else -> 1f   // audio: the cover art at 1:1
         }
-        Column(Modifier.padding(horizontal = 16.dp)) {
-            Text(now.title, style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
-            SeekBar(player, now.durationMs, Modifier.padding(top = 8.dp))
-            TransportRow(now, player)
-
-            SectionRule("Speed")
-            Actions { TimeFmt.SPEEDS.forEach { s -> OptionChip(TimeFmt.speed(s), now.speed == s, { Playback.setSpeed(s) }, mono = true) } }
-
-            if (now.hasText || now.video) {
-                SectionRule("Video")
-                Panel {
-                    if (now.hasText) SwitchRow("Subtitles", now.textOn, { Playback.setSubtitles(it) }, "Embedded subtitles and subtitle files saved next to the video.")
-                    if (now.video) Actions(Modifier.padding(top = if (now.hasText) 8.dp else 0.dp)) {
-                        OutlineKey("Picture-in-picture", onPip)
-                        OutlineKey("Fullscreen", onFullscreen)
-                    }
-                }
-            }
-            Actions(Modifier.padding(top = 12.dp, bottom = 16.dp)) {
-                TextKey("Stop and close", { Playback.close(); onHide() }, color = Term.Dim)
+        Box(Modifier.padding(horizontal = Space.Screen, vertical = Space.S).fillMaxWidth().aspectRatio(ratio).clip(MaterialTheme.shapes.medium)) {
+            if (now.video) VideoSurface(player, now.playing, Modifier.fillMaxSize()) else Artwork(now, Modifier.fillMaxSize(), iconSize = 96.dp)
+        }
+        Column(Modifier.padding(horizontal = Space.Screen)) {
+            Text(now.title, style = MaterialTheme.typography.titleLarge, color = Palette.Ink, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = Space.S).semantics { heading() })
+            val meta = metaLine(now, entry)
+            if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodyMedium, color = Palette.Ink2, maxLines = 2,
+                modifier = Modifier.padding(top = Space.XS))
+            SeekBar(player, now.durationMs, Modifier.padding(top = Space.M))
+            TransportRow(now, player, Modifier.fillMaxWidth().padding(vertical = Space.S))
+            Actions(Modifier.padding(top = Space.S, bottom = Space.L)) {
+                if (now.hasText) OptionChip("Subtitles", now.textOn, { Playback.setSubtitles(!now.textOn) })
+                SpeedChip(now.speed)
+                if (now.video) OptionChip("Fullscreen", false, onFullscreen)
             }
         }
     }
 }
 
-/** Landscape, edge to edge: only the video. Tap to show the controls for a few seconds. */
+private const val GONE = "That file was moved or deleted."
+
+private fun gone(ctx: android.content.Context, e: HistoryEntry) = !fileExists(ctx, Uri.parse(e.uri))
+
+private fun openWith(ctx: android.content.Context, e: HistoryEntry, onMessage: (String) -> Unit) {
+    if (gone(ctx, e)) { onMessage(GONE); return }
+    val uri = Uri.parse(e.uri)
+    val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, ctx.contentResolver.getType(uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    runCatching { ctx.startActivity(Intent.createChooser(view, "Open with").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        .onFailure { onMessage("No app can open this file.") }
+}
+
+/** True while TalkBack (touch exploration) is on, kept current. Controls never auto-hide while it is. */
+@Composable
+private fun touchExploration(): Boolean {
+    val ctx = LocalContext.current
+    val am = remember(ctx) { ctx.getSystemService(AccessibilityManager::class.java) }
+    var on by remember { mutableStateOf(am?.isTouchExplorationEnabled == true) }
+    DisposableEffect(am) {
+        val l = AccessibilityManager.TouchExplorationStateChangeListener { on = it }
+        am?.addTouchExplorationStateChangeListener(l)
+        onDispose { am?.removeTouchExplorationStateChangeListener(l) }
+    }
+    return on
+}
+
+/** Landscape, edge to edge: only the video. Tap to show the controls; they hide after a few seconds unless TalkBack is on. */
 @Composable
 fun FullscreenPlayer(onExit: () -> Unit) {
     val now by Playback.now.collectAsState()
     val player by Playback.controller.collectAsState()
+    val talkBack = touchExploration()
     var shown by remember { mutableStateOf(true) }
     var touch by remember { mutableIntStateOf(0) }
-    LaunchedEffect(shown, touch, now.playing) { if (shown && now.playing) { delay(3500); shown = false } }
-    Box(Modifier.fillMaxSize().background(Color.Black)
-        .clickable(remember { MutableInteractionSource() }, indication = null, onClickLabel = "Show controls") { shown = !shown; touch++ }) {
-        VideoSurface(player, Modifier.fillMaxSize())
-        if (shown) Overlay(now, player, onExit)
+    LaunchedEffect(shown, touch, now.playing, talkBack) { if (shown && now.playing && !talkBack) { delay(3500); shown = false } }
+    Box(Modifier.fillMaxSize().background(Palette.Ground)
+        .clickable(remember { MutableInteractionSource() }, indication = null, onClickLabel = if (shown) "Hide controls" else "Show controls") {
+            shown = !shown; touch++
+        }) {
+        VideoSurface(player, now.playing, Modifier.fillMaxSize())
+        if (shown || talkBack) Overlay(now, player, onExit)
     }
 }
 
 @Composable
 private fun BoxScope.Overlay(now: NowPlaying, player: Player?, onExit: () -> Unit) {
-    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.6f)).navigationBarsPadding()
-        .padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text(now.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Palette.Ground.copy(alpha = 0.6f)).windowInsetsPadding(Safe)
+        .padding(horizontal = Space.L, vertical = Space.S)) {
+        Text(now.title, style = MaterialTheme.typography.titleSmall, color = Palette.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
         SeekBar(player, now.durationMs)
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PlayerIcon(R.drawable.ic_skip_previous, "Previous", { player?.seekToPrevious() })
-            SkipKey("-10", "Back 10 seconds") { player?.seekBack() }
-            PlayKey(now.playing, size = 48)
-            SkipKey("+10", "Forward 10 seconds") { player?.seekForward() }
-            PlayerIcon(R.drawable.ic_skip_next, "Next", { player?.seekToNextMediaItem() }, enabled = now.hasNext)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TransportRow(now, player, arrangement = Arrangement.spacedBy(Space.S))
             Spacer(Modifier.weight(1f))
             if (now.hasText) PlayerIcon(R.drawable.ic_subtitles, if (now.textOn) "Turn subtitles off" else "Turn subtitles on",
-                { Playback.setSubtitles(!now.textOn) }, tint = if (now.textOn) Term.Blue else Term.White)
+                { Playback.setSubtitles(!now.textOn) }, tint = if (now.textOn) Palette.Signal else Palette.Ink)
             PlayerIcon(R.drawable.ic_fullscreen_exit, "Exit fullscreen", onExit)
         }
     }
@@ -260,10 +367,14 @@ private fun BoxScope.Overlay(now: NowPlaying, player: Player?, onExit: () -> Uni
 fun PipPlayer() {
     val now by Playback.now.collectAsState()
     val player by Playback.controller.collectAsState()
-    if (now.video) VideoSurface(player, Modifier.fillMaxSize()) else Artwork(now, Modifier.fillMaxSize())
+    if (now.video) VideoSurface(player, now.playing, Modifier.fillMaxSize()) else Artwork(now, Modifier.fillMaxSize())
 }
 
-/** Compact bar above the navigation: tap to open the player, swipe sideways or tap close to stop. */
+/**
+ * The mini-player: 64 dp on Raised, directly above the navigation bar, with a 2 dp Signal progress hairline on top.
+ * Tap opens the full player; swipe sideways or the Close button stops playback. TalkBack reads the tappable part as
+ * one item ("Now playing: …"), then Play or Pause, then Close player.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MiniPlayer(onOpen: () -> Unit) {
@@ -272,25 +383,32 @@ fun MiniPlayer(onOpen: () -> Unit) {
     if (!now.loaded) return
     key(now.id) {
         val state = rememberSwipeToDismissBoxState(confirmValueChange = { v -> if (v != SwipeToDismissBoxValue.Settled) Playback.close(); true })
-        SwipeToDismissBox(state, backgroundContent = { Box(Modifier.fillMaxSize().background(Term.Black)) }) {
-            Column(Modifier.fillMaxWidth().background(Term.Panel)) {
+        SwipeToDismissBox(state, backgroundContent = { Box(Modifier.fillMaxSize().background(Palette.Ground)) }) {
+            Box(Modifier.fillMaxWidth().heightIn(min = MiniHeight).background(Palette.Raised)) {
                 val pos = rememberPosition(player)
-                val frac = if (now.durationMs > 0) (pos.toFloat() / now.durationMs).coerceIn(0f, 1f) else 0f
-                LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth().height(2.dp),
-                    color = Term.Blue, trackColor = Term.Rule, gapSize = 0.dp, drawStopIndicator = {})
-                Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(onClickLabel = "Open player", onClick = onOpen)
-                    .padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Artwork(now, Modifier.size(width = 64.dp, height = 40.dp).clip(RoundedCornerShape(8.dp)), iconSize = 20)
-                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                        Text(now.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                        Text("${TimeFmt.clock(pos)} / ${TimeFmt.clock(now.durationMs)}", fontFamily = DataMono, color = Term.Dim,
-                            style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                Row(Modifier.fillMaxWidth().heightIn(min = MiniHeight).windowInsetsPadding(Safe.only(WindowInsetsSides.Horizontal))
+                    .padding(end = Space.XS), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f).heightIn(min = MiniHeight)
+                        .clickable(onClickLabel = "Open player", role = Role.Button, onClick = onOpen)
+                        .semantics(mergeDescendants = true) { contentDescription = "Now playing: ${now.title}" }
+                        .padding(start = Space.M), verticalAlignment = Alignment.CenterVertically) {
+                        Artwork(now, Modifier.size(width = 64.dp, height = 40.dp).clip(MaterialTheme.shapes.small), iconSize = 20.dp)
+                        Column(Modifier.weight(1f).padding(horizontal = Space.M).clearAndSetSemantics { }) {
+                            Text(now.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = Palette.Ink)
+                            Text("${TimeFmt.clock(pos)} / ${TimeFmt.clock(now.durationMs)}", style = MaterialTheme.appType.tabular,
+                                color = Palette.Ink2, maxLines = 1)
+                        }
                     }
                     PlayerIcon(if (now.playing) R.drawable.ic_pause else R.drawable.ic_play, if (now.playing) "Pause" else "Play", { Playback.togglePlay() })
-                    PlayerIcon(R.drawable.ic_close, "Stop and close player", { Playback.close() }, tint = Term.Dim)
-                    Spacer(Modifier.width(4.dp))
+                    IconKey(Icons.Filled.Close, "Close player", { Playback.close() })
+                    Spacer(Modifier.width(Space.XS))
                 }
+                val frac = if (now.durationMs > 0) (pos.toFloat() / now.durationMs).coerceIn(0f, 1f) else 0f
+                LinearProgressIndicator(progress = { frac }, modifier = Modifier.align(Alignment.TopStart).fillMaxWidth().height(2.dp).clearAndSetSemantics { },
+                    color = Palette.Signal, trackColor = Palette.Rule, gapSize = 0.dp, drawStopIndicator = {})
             }
         }
     }
 }
+
+private val MiniHeight = 64.dp
