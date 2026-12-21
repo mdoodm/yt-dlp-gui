@@ -1,5 +1,7 @@
 package io.github.mdoodm.ytdlpgui
 
+import android.content.Context
+import android.net.Uri
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -81,3 +83,6 @@ object History {
         }
     }
 }
+
+/** True if the saved file can still be read (it may have been moved or deleted in a file manager). */
+fun fileExists(ctx: Context, uri: Uri) = runCatching { ctx.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false }.getOrDefault(false)

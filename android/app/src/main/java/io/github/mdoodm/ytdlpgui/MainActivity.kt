@@ -1,6 +1,20 @@
 package io.github.mdoodm.ytdlpgui
 
 import android.Manifest
+import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.content.pm.ActivityInfo
+import android.graphics.drawable.Icon as PlatformIcon
+import android.util.Rational
+import androidx.activity.compose.BackHandler
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -103,12 +117,89 @@ import java.util.Date
 
 class MainActivity : ComponentActivity() {
     private val shared = mutableStateOf<String?>(null)
+    private val inPip = mutableStateOf(false)
+
+    /** Video is loaded and playing, so leaving the app should go to picture-in-picture. */
+    private var pipWanted = false
+    private var pipKey: Any? = null
+
+    private val pipActions = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                ACTION_PIP_TOGGLE -> Playback.togglePlay()
+                ACTION_PIP_NEXT -> Playback.controller.value?.seekToNextMediaItem()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge() // Android 15+ forces edge-to-edge; draw behind the bars on purpose and pad with insets
         super.onCreate(savedInstanceState)
         take(intent)
-        setContent { AppTheme { Root(shared) } }
+        ContextCompat.registerReceiver(this, pipActions, IntentFilter().apply { addAction(ACTION_PIP_TOGGLE); addAction(ACTION_PIP_NEXT) },
+            ContextCompat.RECEIVER_NOT_EXPORTED)
+        addOnPictureInPictureModeChangedListener { inPip.value = it.isInPictureInPictureMode }
+        lifecycleScope.launch { Playback.now.collect { updatePip(it) } }
+        setContent { AppTheme { Root(shared, inPip) } }
+    }
+
+    override fun onStart() { super.onStart(); Playback.connect(this) }
+
+    // Releasing the controller never stops playback: the service keeps playing in the background.
+    override fun onStop() { super.onStop(); if (!isInPictureInPictureMode) Playback.release() }
+
+    override fun onDestroy() { unregisterReceiver(pipActions); super.onDestroy() }
+
+    /** Android 10 and 11 have no auto-enter, so go to picture-in-picture when the person leaves the app. */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT < 31 && pipWanted) enterPip()
+    }
+
+    fun enterPip() {
+        if (!Playback.now.value.loaded) return
+        runCatching { enterPictureInPictureMode(pipParams(Playback.now.value)) }
+            .onFailure { Toast.makeText(this, "Picture-in-picture is off for this app in system settings", Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun updatePip(now: NowPlaying) {
+        pipWanted = now.video && now.playing
+        val key = listOf(pipWanted, now.playing, now.hasNext, now.videoWidth, now.videoHeight)
+        if (key == pipKey) return
+        pipKey = key
+        runCatching { setPictureInPictureParams(pipParams(now)) }
+    }
+
+    private fun pipParams(now: NowPlaying): PictureInPictureParams {
+        val b = PictureInPictureParams.Builder()
+        if (now.videoWidth > 0 && now.videoHeight > 0) {
+            val r = (now.videoWidth.toFloat() / now.videoHeight).coerceIn(0.42f, 2.39f)   // the limits Android accepts
+            b.setAspectRatio(Rational((r * 1000).toInt(), 1000))
+        }
+        fun action(icon: Int, label: String, act: String, code: Int, enabled: Boolean = true) =
+            RemoteAction(PlatformIcon.createWithResource(this, icon), label, label,
+                PendingIntent.getBroadcast(this, code, Intent(act).setPackage(packageName), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+                .apply { isEnabled = enabled }
+        b.setActions(listOf(
+            if (now.playing) action(R.drawable.ic_pause, "Pause", ACTION_PIP_TOGGLE, 1) else action(R.drawable.ic_play, "Play", ACTION_PIP_TOGGLE, 1),
+            action(R.drawable.ic_skip_next, "Next", ACTION_PIP_NEXT, 2, now.hasNext),
+        ))
+        if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(pipWanted).setSeamlessResizeEnabled(true)
+        return b.build()
+    }
+
+    /** Fullscreen video: landscape with the system bars hidden until swiped in. */
+    fun setFullscreen(on: Boolean) {
+        requestedOrientation = if (on) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        WindowCompat.getInsetsController(window, window.decorView).run {
+            if (on) { systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE; hide(WindowInsetsCompat.Type.systemBars()) }
+            else show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    companion object {
+        private const val ACTION_PIP_TOGGLE = "io.github.mdoodm.ytdlpgui.PIP_TOGGLE"
+        private const val ACTION_PIP_NEXT = "io.github.mdoodm.ytdlpgui.PIP_NEXT"
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); take(intent) }
@@ -122,11 +213,25 @@ private enum class Tab(val label: String, val title: String) { Downloads("Downlo
 
 /** App shell: top bar (wordmark, section, live count), update notice, bottom navigation. */
 @Composable
-private fun Root(shared: androidx.compose.runtime.MutableState<String?>) {
+private fun Root(shared: androidx.compose.runtime.MutableState<String?>, inPip: androidx.compose.runtime.State<Boolean>) {
     var tab by rememberSaveable { mutableStateOf(Tab.Downloads) }
+    var playerOpen by rememberSaveable { mutableStateOf(false) }
+    var fullscreen by rememberSaveable { mutableStateOf(false) }
     val items by Downloads.items.collectAsState()
+    val now by Playback.now.collectAsState()
+    val activity = LocalContext.current as MainActivity
     val active = items.count { it.state == State.RUNNING || it.state == State.QUEUED }
-    LaunchedEffect(shared.value) { if (shared.value != null) tab = Tab.Downloads }
+    LaunchedEffect(shared.value) { if (shared.value != null) { tab = Tab.Downloads; playerOpen = false; fullscreen = false } }
+    val showFull = fullscreen && now.video
+    LaunchedEffect(showFull) { activity.setFullscreen(showFull) }
+    if (inPip.value) { Box(Modifier.fillMaxSize().background(Color.Black)) { PipPlayer() }; return }
+    if (showFull) { BackHandler { fullscreen = false }; FullscreenPlayer { fullscreen = false }; return }
+    if (playerOpen && now.loaded) {
+        BackHandler { playerOpen = false }
+        PlayerScreen(onHide = { playerOpen = false }, onPip = { activity.enterPip() }, onFullscreen = { fullscreen = true })
+        return
+    }
+    val openPlayer = { playerOpen = true }
     Scaffold(
         containerColor = Term.Black,
         topBar = {
@@ -136,6 +241,8 @@ private fun Root(shared: androidx.compose.runtime.MutableState<String?>) {
             }
         },
         bottomBar = {
+          Column {
+            MiniPlayer(onOpen = openPlayer)
             NavigationBar(containerColor = Term.Panel, tonalElevation = 0.dp) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
@@ -148,12 +255,13 @@ private fun Root(shared: androidx.compose.runtime.MutableState<String?>) {
                     )
                 }
             }
+          }
         },
     ) { padding ->
         Box(Modifier.fillMaxSize().consumeWindowInsets(padding).imePadding()) {
             when (tab) {
                 Tab.Downloads -> DownloadsScreen(padding, shared)
-                Tab.History -> HistoryScreen(padding) { tab = Tab.Downloads }
+                Tab.History -> HistoryScreen(padding, onPlayer = openPlayer) { tab = Tab.Downloads }
                 Tab.Settings -> SettingsScreen(padding)
             }
         }
@@ -343,12 +451,9 @@ private fun QueueRow(item: Item) {
     }
 }
 
-/** True if the saved file can still be read (it may have been moved or deleted in a file manager). */
-private fun exists(ctx: Context, uri: Uri) = runCatching { ctx.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false }.getOrDefault(false)
-
 private fun openFile(ctx: Context, u: String) {
     val uri = Uri.parse(u)
-    if (!exists(ctx, uri)) { Toast.makeText(ctx, "The file was moved or deleted", Toast.LENGTH_SHORT).show(); return }
+    if (!fileExists(ctx, uri)) { Toast.makeText(ctx, "The file was moved or deleted", Toast.LENGTH_SHORT).show(); return }
     runCatching {
         ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, ctx.contentResolver.getType(uri))
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -357,7 +462,7 @@ private fun openFile(ctx: Context, u: String) {
 
 private fun shareFile(ctx: Context, u: String, title: String?) {
     val uri = Uri.parse(u)
-    if (!exists(ctx, uri)) { Toast.makeText(ctx, "The file was moved or deleted", Toast.LENGTH_SHORT).show(); return }
+    if (!fileExists(ctx, uri)) { Toast.makeText(ctx, "The file was moved or deleted", Toast.LENGTH_SHORT).show(); return }
     val send = Intent(Intent.ACTION_SEND).setType(ctx.contentResolver.getType(uri) ?: "application/octet-stream")
         .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     ctx.startActivity(Intent.createChooser(send, title ?: "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -365,22 +470,29 @@ private fun shareFile(ctx: Context, u: String, title: String?) {
 
 private val thumbCache = android.util.LruCache<String, Bitmap>(40)
 
+/** A download's thumbnail from the web, cached; null until loaded or when there is none. */
 @Composable
-private fun Thumb(url: String?) {
-    val bmp by produceState<Bitmap?>(null, url) {
+internal fun thumbBitmap(url: String?): Bitmap? {
+    val bmp by produceState<Bitmap?>(url?.let { thumbCache.get(it) }, url) {
         value = if (url == null) null else thumbCache.get(url) ?: withContext(Dispatchers.IO) {
             runCatching {
                 URL(url).openStream().use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = 2 }) }
             }.getOrNull()?.also { thumbCache.put(url, it) }
         }
     }
+    return bmp
+}
+
+@Composable
+private fun Thumb(url: String?) {
+    val bmp = thumbBitmap(url)
     Box(Modifier.size(width = 88.dp, height = 50.dp).clip(RoundedCornerShape(8.dp)).background(Term.PanelHigh)) {
         bmp?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
     }
 }
 
 @Composable
-private fun HistoryScreen(padding: PaddingValues, onQueued: () -> Unit) {
+private fun HistoryScreen(padding: PaddingValues, onPlayer: () -> Unit, onQueued: () -> Unit) {
     val entries by History.entries.collectAsState()
     var confirm by remember { mutableStateOf(false) }
     LazyColumn(
@@ -394,7 +506,7 @@ private fun HistoryScreen(padding: PaddingValues, onQueued: () -> Unit) {
             }
             if (entries.isEmpty()) Note("Finished downloads show up here. Removing one from the list keeps the file.", Modifier.padding(horizontal = 4.dp))
         }
-        items(entries, key = { it.id }) { HistoryRow(it, onQueued) }
+        items(entries, key = { it.id }) { HistoryRow(it, onPlayer, onQueued) }
     }
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false }, containerColor = Term.PanelHigh,
@@ -408,11 +520,15 @@ private fun HistoryScreen(padding: PaddingValues, onQueued: () -> Unit) {
 private val dateFormat = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
 
 @Composable
-private fun HistoryRow(e: HistoryEntry, onQueued: () -> Unit) {
+private fun HistoryRow(e: HistoryEntry, onPlayer: () -> Unit, onQueued: () -> Unit) {
     val ctx = LocalContext.current
     val choice = Choice.decode(e.choice)
+    val playable = MediaKind.playable(e.name)
+    // Video opens the full player; audio keeps playing in the mini-player so the list stays usable.
+    val play = { Playback.play(ctx, e) { if (MediaKind.isVideo(e.name)) onPlayer() } }
     Panel {
-        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.then(if (playable) Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Play", role = Role.Button, onClick = play) else Modifier),
+            verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Thumb(e.thumb)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(e.title ?: e.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
@@ -422,6 +538,7 @@ private fun HistoryRow(e: HistoryEntry, onQueued: () -> Unit) {
             }
         }
         Actions(Modifier.padding(top = 6.dp)) {
+            if (playable) TextKey("Play", play)
             TextKey("Open", { openFile(ctx, e.uri) })
             TextKey("Share", { shareFile(ctx, e.uri, e.title) })
             TextKey("Download again", {

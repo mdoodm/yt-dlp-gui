@@ -67,6 +67,10 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.youtubedl.library)
     implementation(libs.youtubedl.ffmpeg)
+    // In-app player: ExoPlayer, a MediaSession for background/lock-screen playback, and PlayerView for the video surface.
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.session)
+    implementation(libs.media3.ui)
 
     // JVM unit tests for the pure option and history logic (./build.sh testDebugUnitTest).
     // org.json is part of Android but only as stubs on the JVM, so the tests use the real library.
