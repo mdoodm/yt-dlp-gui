@@ -9,7 +9,7 @@ import sys
 
 # Same as ytdlpgui/config.py (release.sh sets both). Copies of version 1.3.0 update themselves by
 # fetching only this file and look for this line, so it must name the release it belongs to.
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 RELEASES = "https://github.com/mdoodm/yt-dlp-gui/releases/latest"
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
