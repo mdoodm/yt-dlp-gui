@@ -26,10 +26,18 @@ data class AppRelease(val tag: String, val version: String, val apkUrl: String, 
 sealed interface UpdateState {
     data object Idle : UpdateState
     data object Checking : UpdateState
+    /**
+     * A check found nothing newer than [version]: a success, not a failure. [manual] is true when the person asked
+     * for the check. Only [Updater.status] carries this; [Updater.state] keeps its old behaviour for older screens.
+     */
+    data class UpToDate(val version: String, val checkedAt: Long, val manual: Boolean) : UpdateState
     data class Available(val rel: AppRelease) : UpdateState
     data class Downloading(val rel: AppRelease, val percent: Int) : UpdateState
     data class Ready(val rel: AppRelease, val file: File) : UpdateState
-    data class Failed(val message: String) : UpdateState
+    /** Something went wrong; [message] is a full sentence for display and [stage] says what was being done. */
+    data class Failed(val message: String, val stage: Stage = Stage.OTHER) : UpdateState {
+        enum class Stage { CHECK, DOWNLOAD, INSTALL, OTHER }
+    }
 }
 
 /**
@@ -42,8 +50,30 @@ object Updater {
     private const val REPO = "mdoodm/yt-dlp-gui"
     private const val APK_NAME = "yt-dlp-GUI-android.apk"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val _status = MutableStateFlow<UpdateState>(UpdateState.Idle)
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
+    /**
+     * Every state, including [UpdateState.UpToDate] after a check that found nothing new. New screens should use
+     * this and show UpToDate as a neutral or success note ("You're up to date (1.5.0)"), never as a failure.
+     */
+    val status: StateFlow<UpdateState> = _status.asStateFlow()
+    /**
+     * The older view of [status] for existing screens: a manual check that found nothing is reported as
+     * [UpdateState.Failed] ("You have the latest version"), and an automatic one as [UpdateState.Idle].
+     */
     val state: StateFlow<UpdateState> = _state.asStateFlow()
+
+    private fun set(s: UpdateState) {
+        _status.value = s
+        _state.value = legacy(s)
+    }
+
+    /** What [state] has always shown for [s]. */
+    internal fun legacy(s: UpdateState): UpdateState = when (s) {
+        is UpdateState.UpToDate ->
+            if (s.manual) UpdateState.Failed("You have the latest version (${s.version}).", UpdateState.Failed.Stage.CHECK) else UpdateState.Idle
+        else -> s
+    }
 
     fun currentVersion(ctx: Context): String =
         runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty()
@@ -87,20 +117,21 @@ object Updater {
 
     fun check(ctx: Context, manual: Boolean = false) {
         val app = ctx.applicationContext
-        if (_state.value is UpdateState.Checking || _state.value is UpdateState.Downloading) return
-        _state.value = UpdateState.Checking
+        if (_status.value is UpdateState.Checking || _status.value is UpdateState.Downloading) return
+        set(UpdateState.Checking)
         scope.launch {
             try {
                 val rel = latest()
-                Downloads.prefs.lastAppCheck = System.currentTimeMillis()
+                val now = System.currentTimeMillis()
+                Downloads.prefs.lastAppCheck = now
                 if (rel == null || !newer(rel.version, currentVersion(app))) {
-                    _state.value = if (manual) UpdateState.Failed("You have the latest version (${currentVersion(app)}).") else UpdateState.Idle
+                    set(UpdateState.UpToDate(currentVersion(app), now, manual))
                 } else {
-                    _state.value = UpdateState.Available(rel)
+                    set(UpdateState.Available(rel))
                     if (Downloads.prefs.appAutoUpdate) download(app, rel)   // pre-download so installing is one tap
                 }
             } catch (e: Exception) {
-                _state.value = if (manual) UpdateState.Failed("Could not check for updates: ${e.message}") else UpdateState.Idle
+                set(if (manual) UpdateState.Failed("Could not check for updates: ${e.message}", UpdateState.Failed.Stage.CHECK) else UpdateState.Idle)
             }
         }
     }
@@ -113,7 +144,7 @@ object Updater {
 
     fun download(ctx: Context, rel: AppRelease) {
         val app = ctx.applicationContext
-        _state.value = UpdateState.Downloading(rel, 0)
+        set(UpdateState.Downloading(rel, 0))
         scope.launch {
             val dir = File(app.cacheDir, "update").apply { deleteRecursively(); mkdirs() }
             val out = File(dir, APK_NAME)
@@ -134,15 +165,15 @@ object Updater {
                         val n = i.read(buf); if (n < 0) break
                         o.write(buf, 0, n); md.update(buf, 0, n); done += n
                         val pct = if (total > 0) (done * 100 / total).toInt() else 0
-                        if (pct != last) { last = pct; _state.value = UpdateState.Downloading(rel, pct) }
+                        if (pct != last) { last = pct; set(UpdateState.Downloading(rel, pct)) }
                     }
                 } }
                 val got = md.digest().joinToString("") { "%02x".format(it) }
                 if (got != want) { out.delete(); error("the download does not match its checksum") }
-                _state.value = UpdateState.Ready(rel, out)
+                set(UpdateState.Ready(rel, out))
             } catch (e: Exception) {
                 out.delete()
-                _state.value = UpdateState.Failed("Update failed: ${e.message}")
+                set(UpdateState.Failed("Update failed: ${e.message}", UpdateState.Failed.Stage.DOWNLOAD))
             }
         }
     }
@@ -167,8 +198,9 @@ object Updater {
         }
     }
 
-    fun failed(message: String) { _state.value = UpdateState.Failed(message) }
-    fun dismiss() { _state.value = UpdateState.Idle }
+    fun failed(message: String) = failed(message, UpdateState.Failed.Stage.OTHER)
+    fun failed(message: String, stage: UpdateState.Failed.Stage) = set(UpdateState.Failed(message, stage))
+    fun dismiss() = set(UpdateState.Idle)
 }
 
 /** Receives the installer's progress; shows the system confirmation when Android needs one. */
@@ -182,7 +214,7 @@ class InstallResult : BroadcastReceiver() {
                 confirm?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let { ctx.startActivity(it) }
             }
             PackageInstaller.STATUS_SUCCESS -> Unit  // the app restarts into the new version
-            else -> Updater.failed("Install did not finish: " + (intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "cancelled"))
+            else -> Updater.failed("Install did not finish: " + (intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "cancelled"), UpdateState.Failed.Stage.INSTALL)
         }
     }
 }
