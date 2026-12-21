@@ -1,9 +1,23 @@
 <resources>
+    <!-- Window background is Ground (#000000), the colour of the first Compose frame, so a cold start shows no grey flash. -->
     <style name="Theme.YtDlpGui" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
-    <color name="bg">#17181C</color>
+
+    <!--
+        Launch theme (core-splashscreen): MainActivity starts in it (android:theme in the manifest), and
+        installSplashScreen() in MainActivity.onCreate swaps in Theme.YtDlpGui before super.onCreate.
+        The splash is plain black with the app glyph, matching the first frame (no branding moment).
+    -->
+    <style name="Theme.YtDlpGui.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/bg</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_foreground</item>
+        <item name="postSplashScreenTheme">@style/Theme.YtDlpGui</item>
+    </style>
+
+    <color name="bg">#000000</color>
+    <!-- Launcher icon background (mipmap-anydpi/ic_launcher.xml), not a UI colour. -->
     <color name="accent">#D8404A</color>
 </resources>

@@ -100,15 +100,27 @@ echo "  then: SHA256SUMS.txt + SHA256SUMS.txt.sig for each release, notes from C
 if [[ $DRY -eq 1 ]]; then echo; say "Dry run: all checks passed, nothing was changed."; exit 0; fi
 
 # ------------------------------------------------------------------ passphrases (asked once, kept in memory only)
+# In a terminal they are typed there. Without one (run from another tool), a KDE password dialog asks instead.
+ask_pass() {  # ask_pass "Prompt" -> prints the passphrase on stdout
+  local p
+  if [[ -t 0 ]]; then
+    read -r -s -p "$1: " p; echo >&2
+  elif command -v kdialog >/dev/null; then
+    p=$(kdialog --title "YT-DLP GUI release" --password "$1") || die "cancelled"
+  else
+    die "no terminal and no kdialog to ask for: $1"
+  fi
+  printf '%s' "$p"
+}
 echo
-read -r -s -p "Passphrase for the release signing key: " YTDLPGUI_SIGN_PASS; echo
+YTDLPGUI_SIGN_PASS=$(ask_pass "Passphrase for the release signing key")
 export YTDLPGUI_SIGN_PASS
 openssl pkey -in "$SIGN_KEY" -passin env:YTDLPGUI_SIGN_PASS -noout 2>/dev/null || die "wrong passphrase for $SIGN_KEY"
 KEY_B64=$(openssl pkey -in "$SIGN_KEY" -passin env:YTDLPGUI_SIGN_PASS -pubout -outform DER | base64 -w0)
 grep -q "^RELEASE_PUBKEY = \"$KEY_B64\"" "$CONFIG" || die "the app's RELEASE_PUBKEY is not the public half of $SIGN_KEY; releasing would break updates"
 cmp -s <(openssl pkey -pubin -in "$PUB" -outform DER) <(printf '%s' "$KEY_B64" | base64 -d) || die "$PUB does not match $SIGN_KEY"
 if [[ -n "$ANDROID" && -z "${YTDLPGUI_KS_PASS:-}" ]]; then
-  read -r -s -p "Passphrase for the APK keystore: " YTDLPGUI_KS_PASS; echo
+  YTDLPGUI_KS_PASS=$(ask_pass "Passphrase for the APK keystore")
   export YTDLPGUI_KS_PASS
 fi
 

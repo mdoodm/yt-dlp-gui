@@ -4,7 +4,7 @@ A native Android build of the downloader: paste or share links, pick a preset, a
 
 - **Targets:** Android 16 (API 36); runs on Android 10+ (minSdk 29) and is meant to run on Android 17 as well.
 - **Devices:** the release APK is arm64-v8a only, which is what the Samsung Galaxy A54 5G uses. Debug builds also include x86_64 so they run in Waydroid and emulators.
-- **Features:** download queue with progress, Retry and Retry all, the queue survives restarts, links shared from any app, quality per link (Best, 1080p, 720p, 480p, 360p, or audio as MP3, M4A, Opus, FLAC), subtitles, SponsorBlock, embedded metadata and cover art, a cookies.txt for age-restricted or members-only videos, a download history, up to 3 downloads at once, optional Wi-Fi-only, finished notification, yt-dlp auto-update.
+- **Features:** download queue with progress, Retry and Retry all, the queue survives restarts, a quick share sheet to pick the quality from any app, quality per link (Best, 1080p, 720p, 480p, 360p, or audio as MP3, M4A, Opus, FLAC), subtitles, SponsorBlock, embedded metadata and cover art, a cookies.txt for age-restricted or members-only videos, tracking parameters removed from links, a download history, an in-app player with a mini-player, picture-in-picture and background playback, up to 3 downloads at once, optional Wi-Fi-only, finished notification, yt-dlp auto-update.
 
 ## Updating the app
 

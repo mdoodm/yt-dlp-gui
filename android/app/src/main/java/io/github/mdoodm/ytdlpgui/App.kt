@@ -6,6 +6,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Downloads.init(this)
+        ResumePositions.init(filesDir)
         Updater.checkIfDue(this)
     }
 }

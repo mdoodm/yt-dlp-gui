@@ -20,7 +20,8 @@ A friendly front end for [yt-dlp](https://github.com/yt-dlp/yt-dlp) on Windows, 
 - **It sets itself up.** A banner offers to install whatever is missing, and the app keeps yt-dlp, ffmpeg and Deno current from their official releases. [Updates](#updates) covers the app itself too.
 - **Nothing to learn first.** Drag links onto the window, accept links copied to the clipboard, and get a notification when a batch finishes.
 - **Dark or light.** Dark by default; switch to light in Settings and it changes straight away.
-- **The same options on Android.** Quality per link, subtitles, SponsorBlock, embedded metadata and cover art, a cookies file, and a history of what you downloaded.
+- **The same options on Android, plus a player.** Quality per link, subtitles, SponsorBlock, embedded metadata and cover art, a cookies file and a history of what you downloaded. Play downloads in the app, in a mini-player or picture-in-picture, and keep listening with the screen locked.
+- **No share tracking.** `si=` and similar tracking parameters are removed from links before anything is downloaded, on the desktop and on Android.
 
 ![Simple mode](docs/simple-mode.png)
 

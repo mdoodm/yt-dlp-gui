@@ -1,8 +1,11 @@
 package io.github.mdoodm.ytdlpgui
 
+import android.content.Context
+import android.net.Uri
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
@@ -52,6 +55,38 @@ object HistoryCodec {
     private fun JSONObject.str(k: String): String? = if (isNull(k)) null else optString(k).takeIf { it.isNotEmpty() }
 }
 
+/** An entry taken out of the list, and where it was, so Undo can put it back in the same place. */
+data class Removed(val entry: HistoryEntry, val index: Int)
+
+/** Pure list operations behind remove, clear and their undo. Covered by JVM tests. */
+object HistoryOps {
+    /** The list without [id], and what was taken out (null when [id] isn't there). */
+    fun remove(list: List<HistoryEntry>, id: Long): Pair<List<HistoryEntry>, Removed?> {
+        val i = list.indexOfFirst { it.id == id }
+        if (i < 0) return list to null
+        return (list.take(i) + list.drop(i + 1)) to Removed(list[i], i)
+    }
+
+    /**
+     * Puts [r] back at its old index (clamped to the list), unless an entry with the same id is already there.
+     * Capped at [max] so a restore never grows the list past the limit.
+     */
+    fun restore(list: List<HistoryEntry>, r: Removed, max: Int = History.MAX): List<HistoryEntry> {
+        if (list.any { it.id == r.entry.id }) return list
+        val i = r.index.coerceIn(0, list.size)
+        return (list.take(i) + r.entry + list.drop(i)).take(max)
+    }
+
+    /**
+     * Undo for Clear: the cleared entries back, followed by anything added since (newer downloads go first,
+     * since the list is newest first), without duplicates.
+     */
+    fun restoreAll(list: List<HistoryEntry>, cleared: List<HistoryEntry>, max: Int = History.MAX): List<HistoryEntry> {
+        val ids = list.map { it.id }.toSet()
+        return (list + cleared.filter { it.id !in ids }).take(max)
+    }
+}
+
 /** Finished downloads, newest first, kept in files/history.json across restarts. */
 object History {
     const val MAX = 1000
@@ -65,8 +100,27 @@ object History {
     }
 
     fun add(e: HistoryEntry) { _entries.update { (listOf(e) + it).take(MAX) }; save() }
-    fun remove(id: Long) { _entries.update { l -> l.filter { it.id != id } }; save() }
-    fun clear() { _entries.value = emptyList(); save() }
+    /** Takes [id] out of the list (the file stays) and returns what [restore] needs to undo it. */
+    fun remove(id: Long): Removed? {
+        var removed: Removed? = null
+        _entries.update { l -> HistoryOps.remove(l, id).also { removed = it.second }.first }
+        save()
+        return removed
+    }
+
+    /** Undo for [remove]. */
+    fun restore(r: Removed) { _entries.update { HistoryOps.restore(it, r) }; save() }
+
+    /** Empties the list (files stay) and returns the old list for [restoreAll]. */
+    fun clear(): List<HistoryEntry> {
+        // In one step, so a download finishing at the same moment is either cleared (and in the Undo list) or kept.
+        val old = _entries.getAndUpdate { emptyList() }
+        save()
+        return old
+    }
+
+    /** Undo for [clear]. */
+    fun restoreAll(cleared: List<HistoryEntry>) { _entries.update { HistoryOps.restoreAll(it, cleared) }; save() }
 
     /** True when the same video (see [linkKey]) was downloaded before. */
     fun has(url: String): Boolean { val k = linkKey(url); return _entries.value.any { linkKey(it.url) == k } }
@@ -79,5 +133,44 @@ object History {
             tmp.writeText(HistoryCodec.encode(_entries.value))
             tmp.renameTo(f)
         }
+    }
+}
+
+/** True if the saved file can still be read (it may have been moved or deleted in a file manager). */
+fun fileExists(ctx: Context, uri: Uri) = runCatching { ctx.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false }.getOrDefault(false)
+
+/** Day headers and the metadata line for History rows. Pure (java.time only), so it is covered by JVM tests. */
+object HistoryFormat {
+    private fun day(at: Long, zone: java.time.ZoneId) = java.time.Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
+
+    /** "Today", "Yesterday", "14 Dec", or "14 Dec 2025" for another year. */
+    fun dayLabel(at: Long, now: Long, zone: java.time.ZoneId = java.time.ZoneId.systemDefault(), locale: java.util.Locale = java.util.Locale.getDefault()): String {
+        val d = day(at, zone); val today = day(now, zone)
+        return when {
+            d == today -> "Today"
+            d == today.minusDays(1) -> "Yesterday"
+            d.year == today.year -> java.time.format.DateTimeFormatter.ofPattern("d MMM", locale).format(d)
+            else -> java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", locale).format(d)
+        }
+    }
+
+    /** Clock time of the download, "14:02" (or "2:02 PM", as the locale prefers). */
+    fun time(at: Long, zone: java.time.ZoneId = java.time.ZoneId.systemDefault(), locale: java.util.Locale = java.util.Locale.getDefault()): String =
+        java.time.format.DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT).withLocale(locale)
+            .format(java.time.Instant.ofEpochMilli(at).atZone(zone))
+
+    /** "412 MB, 720p, 14:02": size (when known), quality (when known) and time. */
+    fun meta(e: HistoryEntry, zone: java.time.ZoneId = java.time.ZoneId.systemDefault(), locale: java.util.Locale = java.util.Locale.getDefault()): String =
+        listOfNotNull(e.size.takeIf { it > 0 }?.let(::fmtSize), Choice.decode(e.choice)?.label, time(e.finishedAt, zone, locale)).joinToString(", ")
+
+    /** Consecutive entries grouped under their day label, keeping the list order (newest first). */
+    fun groupByDay(list: List<HistoryEntry>, now: Long, zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+                   locale: java.util.Locale = java.util.Locale.getDefault()): List<Pair<String, List<HistoryEntry>>> {
+        val out = mutableListOf<Pair<String, MutableList<HistoryEntry>>>()
+        list.forEach { e ->
+            val label = dayLabel(e.finishedAt, now, zone, locale)
+            if (out.lastOrNull()?.first == label) out.last().second += e else out += label to mutableListOf(e)
+        }
+        return out
     }
 }

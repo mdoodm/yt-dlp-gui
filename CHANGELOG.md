@@ -47,6 +47,27 @@ Desktop versions are tagged `vX.Y.Z` (Windows, Linux script and Flatpak). The An
 ## Desktop 1.0.0
 - First release: a dark-themed Windows front end for yt-dlp.
 
+## Android 1.3.0
+
+### Added
+- **In-app player for your downloads.** Tap a download in History to play it. Playback carries on in the background and with the screen locked, with controls in the notification and on the lock screen; headset and Bluetooth buttons work, and playback pauses when headphones are unplugged.
+- **Mini-player** above the tabs while something plays: tap it for the full player, swipe it away to stop.
+- **Full player** with seeking, 10-second skips, playback speed from 0.5× to 2×, subtitles on or off (embedded or saved next to the video), fullscreen, and picture-in-picture, which starts by itself when you leave the app during a video.
+- **Picks up where you left off** for each video or track.
+- **Quick share sheet.** Sharing a link from another app opens a small sheet over that app: choose the quality, tap Download, and you're back where you were. Several links can be shared at once. You can turn the sheet off in Settings.
+- **Tracking removed from links.** `si=` and similar share-tracking parameters (`utm_…`, `fbclid` and others) are taken out before anything is downloaded or saved. On by default; Settings › Downloads.
+- **Undo** after removing a download, clearing finished downloads, or clearing History.
+
+### Changed
+- **A clearer Queue.** It is grouped into Downloading, Needs attention and Done, and the add field shrinks to one line once downloads are queued.
+- **Failed downloads say what went wrong in plain words** and offer the fix, such as Import cookies, Update yt-dlp or Choose quality, with the full error under Details.
+- **You can see when yt-dlp is starting up**, and you can try again if it fails, instead of downloads waiting forever.
+- **With Wi-Fi only on**, waiting downloads start by themselves when Wi-Fi connects, or you can start them on mobile data.
+- **History** is grouped by day and marks files that were moved or deleted.
+- **Settings** is reorganised into Downloads, Extras, Access and About, with separate pages for Subtitles, SponsorBlock, Embed, Cookies and App updates. "You're up to date" is a calm note, not a warning.
+- **Back** from History or Settings returns to the Queue instead of closing the app.
+- **Refreshed look:** stronger borders, a check mark on selected options, larger touch targets, readable at large text sizes and with TalkBack, and no flash on launch.
+
 ## Android 1.2.0
 
 ### Added

@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -18,7 +19,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 /**
@@ -28,26 +28,32 @@ import kotlinx.coroutines.launch
 class DownloadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var watcher: Job? = null
+    private var lastStartId = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         channels(this)
-        goForeground(build("Starting…", 0, true))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Every start promises startForeground, including one that arrives while a finish() is still stopping it.
+        goForeground(build("Starting…", 0, true))
+        running = true
+        lastStartId = startId
         if (watcher == null) watcher = scope.launch {
             Downloads.items.collect { list ->
-                val running = list.filter { it.state == State.RUNNING }
-                val queued = list.count { it.state == State.QUEUED }
-                if (running.isEmpty() && queued == 0) {
+                val active = list.filter { it.state == State.RUNNING }
+                // Rows waiting only for Wi-Fi are idle: stop rather than sit in the foreground until Android's
+                // dataSync time limit stops them.
+                val queued = list.count { it.state == State.QUEUED && (it.wait != Wait.WIFI || it.mobileDataOk) }
+                if (!serviceNeeded(list)) {
                     finish()
                 } else {
-                    val avg = if (running.isEmpty()) 0 else (running.sumOf { it.progress.toDouble() } / running.size * 100).toInt()
-                    val text = "${running.size} downloading" + if (queued > 0) ", $queued waiting" else ""
-                    getSystemService(NotificationManager::class.java).notify(ONGOING, build(text, avg, running.isEmpty()))
+                    val avg = if (active.isEmpty()) 0 else (active.sumOf { it.progress.toDouble() } / active.size * 100).toInt()
+                    val text = "${active.size} downloading" + if (queued > 0) ", $queued waiting" else ""
+                    getSystemService(NotificationManager::class.java).notify(ONGOING, build(text, avg, active.isEmpty()))
                 }
             }
         }
@@ -55,27 +61,34 @@ class DownloadService : Service() {
     }
 
     private fun finish() {
-        val done = Downloads.batchDone.value
-        if (done > 0 && Downloads.prefs.notify && canNotify(this)) {
+        val done = Downloads.takeBatch()
+        val p = Downloads.prefs
+        if (done > 0 && p.notify && canNotify(this)) {
+            // The notification replaces the previous one, so it counts that one's downloads too until it is seen.
+            val total = FinishedNote.total(p.finishedUnseen, done)
+            p.finishedUnseen = total
+            val dismissed = PendingIntent.getBroadcast(this, 0, Intent(this, FinishedSeen::class.java), PendingIntent.FLAG_IMMUTABLE)
             val n = NotificationCompat.Builder(this, DONE_CH).setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle("Downloads finished")
-                .setContentText(if (done == 1) "1 download saved to Downloads/yt-dlp GUI" else "$done downloads saved to Downloads/yt-dlp GUI")
-                .setContentIntent(open()).setAutoCancel(true).build()
+                .setContentText(FinishedNote.text(total))
+                .setContentIntent(open()).setDeleteIntent(dismissed).setAutoCancel(true).build()
             getSystemService(NotificationManager::class.java).notify(FINISHED, n)
         }
-        Downloads.resetBatch()
+        running = false
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        // Only if no newer start came in meanwhile; otherwise that start keeps the service going.
+        stopSelf(lastStartId)
     }
 
     /** Android 15+ ends dataSync services after about six hours; stop cleanly instead of being killed. */
     override fun onTimeout(startId: Int, fgsType: Int) {
+        running = false
         Downloads.stopAll()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
-    override fun onDestroy() { scope.cancel(); super.onDestroy() }
+    override fun onDestroy() { running = false; scope.cancel(); super.onDestroy() }
 
     private fun goForeground(n: Notification) {
         if (android.os.Build.VERSION.SDK_INT >= 29) startForeground(ONGOING, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -100,6 +113,10 @@ class DownloadService : Service() {
         const val ONGOING = 1
         const val FINISHED = 2
 
+        /** True from a start until the service stops itself; [Downloads] only starts it when this is false. */
+        @Volatile var running = false
+            private set
+
         fun channels(ctx: Context) {
             val nm = ctx.getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel(PROGRESS_CH, "Download progress", NotificationManager.IMPORTANCE_LOW))
@@ -108,7 +125,24 @@ class DownloadService : Service() {
 
         fun canNotify(ctx: Context) = android.os.Build.VERSION.SDK_INT < 33 ||
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+        /** The person has seen the finished downloads (opened the app): clear the notification and start counting again. */
+        fun finishedSeen(ctx: Context) {
+            Downloads.prefs.finishedUnseen = 0
+            ctx.getSystemService(NotificationManager::class.java).cancel(FINISHED)
+        }
     }
+}
+
+/** The "Downloads finished" text. It covers every download saved since the notification was last dismissed or opened. Pure. */
+internal object FinishedNote {
+    fun total(unseen: Int, batch: Int): Int = unseen.coerceAtLeast(0) + batch
+    fun text(n: Int): String = if (n == 1) "1 download saved to Downloads/yt-dlp GUI" else "$n downloads saved to Downloads/yt-dlp GUI"
+}
+
+/** The "Downloads finished" notification was swiped away: the next one counts from zero. */
+class FinishedSeen : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) { Downloads.prefs.finishedUnseen = 0 }
 }
 
 /** Tiny service so the "Stop all" notification button works without an activity. */
