@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
@@ -16,8 +17,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -26,6 +30,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class State { QUEUED, RUNNING, DONE, FAILED, STOPPED }
 
@@ -45,7 +50,35 @@ data class Item(
     val seen: Boolean = false,
     /** Files saved for this link (more than one for playlists or separate subtitles). */
     val files: Int = 0,
+    /** Why a FAILED item failed, in plain words with a suggested fix; null for other states. */
+    val failure: Explained? = null,
+    /** Why a QUEUED item hasn't started yet; null for other states. */
+    val wait: Wait? = null,
+    /** One-shot "download now on mobile data" override for Wi-Fi only mode; cleared when the item is retried. */
+    val mobileDataOk: Boolean = false,
 )
+
+/** Why a queued item is waiting. */
+enum class Wait {
+    /** yt-dlp is still starting (or restarting after a failure). */
+    ENGINE,
+    /** Wi-Fi only is on and the phone is on a metered network. */
+    WIFI,
+    /** All parallel download slots are busy. */
+    TURN,
+}
+
+/** State of the yt-dlp engine, for the Queue's status strip. */
+sealed interface EngineState {
+    /** Extracting Python, yt-dlp and FFmpeg; takes a few seconds on first launch. */
+    data object Starting : EngineState
+    /** Ready to download. [updateError] is set when the last yt-dlp update failed (the old version still works). */
+    data class Ready(val version: String, val updateError: Explained? = null) : EngineState
+    /** Downloading a newer yt-dlp. Downloads keep working with [version] meanwhile. */
+    data class Updating(val version: String) : EngineState
+    /** yt-dlp could not start; nothing can download until [Downloads.restartEngine] succeeds. */
+    data class Failed(val error: Explained) : EngineState
+}
 
 class Prefs(ctx: Context) {
     private val D = DlOptions()
@@ -154,16 +187,25 @@ object Downloads {
     private val metaGate = Semaphore(2)
     private val _items = MutableStateFlow<List<Item>>(emptyList())
     private val _engine = MutableStateFlow("Starting yt-dlp…")
+    private val _engineState = MutableStateFlow<EngineState>(EngineState.Starting)
     private val _batchDone = MutableStateFlow(0)
     private lateinit var app: Context
     private var nextId = System.currentTimeMillis()
     @Volatile private var engineReady = false
+    @Volatile private var engineVersion = ""
+    private val starting = AtomicBoolean(false)
+    private val updating = AtomicBoolean(false)
 
     lateinit var prefs: Prefs
         private set
     val items: StateFlow<List<Item>> = _items.asStateFlow()
-    /** Human-readable engine state ("yt-dlp 2026.x.x", "Updating…", or an error). */
+    /** Human-readable engine state ("yt-dlp 2026.x.x", "Updating…", or an error). Kept for older screens; prefer [engineState]. */
     val engine: StateFlow<String> = _engine.asStateFlow()
+    /** The yt-dlp engine's state: starting, ready, updating, or failed with an explained reason. */
+    val engineState: StateFlow<EngineState> = _engineState.asStateFlow()
+    /** How many queued items are held back by Wi-Fi only (for a "N waiting for Wi-Fi" strip). */
+    val waitingForWifi: StateFlow<Int> = _items.map { l -> l.count { it.state == State.QUEUED && it.wait == Wait.WIFI } }
+        .stateIn(scope, SharingStarted.Eagerly, 0)
     /** Finished downloads in the current batch; reset when the queue goes idle. */
     val batchDone: StateFlow<Int> = _batchDone.asStateFlow()
     private val _hasCookies = MutableStateFlow(false)
@@ -176,19 +218,59 @@ object Downloads {
         History.init(app.filesDir)
         _hasCookies.value = cookiesFile.exists()
         restore()
+        watchNetwork()
+        startEngine()
+    }
+
+    // ---- yt-dlp engine start-up ----
+
+    private fun setEngine(s: EngineState) {
+        _engineState.value = s
+        _engine.value = when (s) {
+            EngineState.Starting -> "Starting yt-dlp…"
+            is EngineState.Updating -> "Updating yt-dlp…"
+            is EngineState.Ready -> s.updateError?.let { "Could not update yt-dlp: ${firstSentence(it.raw).take(80)}" } ?: "yt-dlp ${s.version}"
+            is EngineState.Failed -> "yt-dlp failed to start: ${s.error.detail ?: s.error.title}"
+        }
+    }
+
+    /** Every message in an exception's cause chain, so the real reason isn't hidden behind "failed to initialize". */
+    private fun describe(e: Throwable): String =
+        generateSequence(e) { it.cause }.take(5).map { it.message ?: it.javaClass.simpleName }.distinct().joinToString("\n")
+
+    private fun startEngine() {
+        if (!starting.compareAndSet(false, true)) return
+        engineReady = false
+        setEngine(EngineState.Starting)
+        // Rows that failed only because yt-dlp couldn't start go back to waiting for it.
+        _items.update { l -> l.map { if (it.state == State.FAILED && it.failure?.kind == ErrorKind.Engine) requeued(it) else it } }
+        pump()
         scope.launch {
             try {
                 YoutubeDL.getInstance().init(app)
                 FFmpeg.getInstance().init(app)
+                engineVersion = YoutubeDL.getInstance().version(app).orEmpty()
                 engineReady = true
-                _engine.value = "yt-dlp " + (YoutubeDL.getInstance().version(app) ?: "")
+                setEngine(EngineState.Ready(engineVersion))
                 maybeUpdate()
-                pump()
             } catch (e: Exception) {
-                _engine.value = "yt-dlp failed to start: ${e.message}"
+                engineFailed(e)
+            } catch (e: LinkageError) { // a native library that won't load
+                engineFailed(e)
+            } finally {
+                starting.set(false)
             }
+            save(); pump()
         }
     }
+
+    private fun engineFailed(e: Throwable) {
+        engineReady = false
+        setEngine(EngineState.Failed(explainEngine(describe(e))))
+    }
+
+    /** Tries to start yt-dlp again after it failed (the Queue strip's "Try again"). Does nothing otherwise. */
+    fun restartEngine() { if (_engineState.value is EngineState.Failed) startEngine() }
 
     fun links(text: String): List<String> = LINK.findAll(text).map { it.value.trimEnd('.', ',', ')') }.distinct().toList()
 
@@ -200,9 +282,12 @@ object Downloads {
             _items.update { it + item }
             scope.launch { fetchMeta(item.id, url) }
         }
-        save(); pump()
+        save(); kick()
         return fresh.size
     }
+
+    /** Starts what can start; if yt-dlp had failed, new or retried rows try starting it again rather than failing at once. */
+    private fun kick() { if (_engineState.value is EngineState.Failed) restartEngine() else pump() }
 
     private suspend fun fetchMeta(id: Long, url: String) {
         if (!engineReady) while (!engineReady) kotlinx.coroutines.delay(500)
@@ -221,19 +306,22 @@ object Downloads {
 
     private fun change(id: Long, f: (Item) -> Item) = _items.update { l -> l.map { if (it.id == id) f(it) else it } }
 
+    private fun requeued(it: Item) = it.copy(state = State.QUEUED, progress = 0f, status = "Waiting", failure = null, wait = null, mobileDataOk = false)
+    private fun failed(it: Item, why: Explained) = it.copy(state = State.FAILED, status = why.summary, failure = why, wait = null)
+
     /** Changes what a link downloads, as long as it hasn't started or finished. */
     fun setChoice(id: Long, c: Choice) {
         change(id) { if (it.state == State.RUNNING || it.state == State.DONE) it else it.copy(choice = c) }
         save()
     }
 
-    fun retry(id: Long) { change(id) { it.copy(state = State.QUEUED, progress = 0f, status = "Waiting") }; save(); pump() }
+    fun retry(id: Long) { change(id) { requeued(it) }; save(); kick() }
     fun retryAll() {
-        _items.update { l -> l.map { if (it.state == State.FAILED || it.state == State.STOPPED) it.copy(state = State.QUEUED, progress = 0f, status = "Waiting") else it } }
-        save(); pump()
+        _items.update { l -> l.map { if (it.state == State.FAILED || it.state == State.STOPPED) requeued(it) else it } }
+        save(); kick()
     }
     fun stop(id: Long) {
-        change(id) { if (it.state == State.QUEUED || it.state == State.RUNNING) it.copy(state = State.STOPPED, status = "Stopped") else it }
+        change(id) { if (it.state == State.QUEUED || it.state == State.RUNNING) it.copy(state = State.STOPPED, status = "Stopped", wait = null) else it }
         runCatching { YoutubeDL.getInstance().destroyProcessById(id.toString()) }
         jobs.remove(id)?.cancel()
         save(); pump()
@@ -242,28 +330,76 @@ object Downloads {
     fun remove(id: Long) { stop(id); _items.update { l -> l.filter { it.id != id } }; save() }
     fun clearFinished() { _items.update { l -> l.filter { it.state != State.DONE } }; save() }
 
+    // ---- Wi-Fi only ----
+
     private fun onWifi(): Boolean {
         val cm = app.getSystemService(ConnectivityManager::class.java)
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
 
+    /** Resumes rows waiting for Wi-Fi when the phone joins an unmetered network. */
+    private fun watchNetwork() {
+        runCatching {
+            app.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) && _items.value.any { it.wait == Wait.WIFI }) pump()
+                }
+            })
+        }
+    }
+
+    /** Turns Wi-Fi only on or off and applies it to the queue straight away. */
+    fun setWifiOnly(on: Boolean) { prefs.wifiOnly = on; pump() }
+
+    /**
+     * One-shot "Download now on mobile data": the rows waiting now start despite Wi-Fi only.
+     * Links added later still wait, and the override is dropped when a row is retried.
+     */
+    fun downloadNowOnMobileData() {
+        _items.update { l -> l.map { if (it.state == State.QUEUED) it.copy(mobileDataOk = true) else it } }
+        pump()
+    }
+
+    /** The same override for a single row. */
+    fun downloadNowOnMobileData(id: Long) {
+        change(id) { if (it.state == State.QUEUED) it.copy(mobileDataOk = true) else it }
+        pump()
+    }
+
     @Synchronized
     private fun pump() {
+        when (val e = _engineState.value) {
+            is EngineState.Failed -> {
+                // Nothing can download: say so on every waiting row instead of leaving it "Waiting" forever.
+                if (_items.value.any { it.state == State.QUEUED }) {
+                    _items.update { l -> l.map { if (it.state == State.QUEUED) failed(it, e.error) else it } }
+                    save()
+                }
+                return
+            }
+            EngineState.Starting -> {
+                _items.update { l -> l.map { if (it.state == State.QUEUED) it.copy(status = "Waiting for yt-dlp", wait = Wait.ENGINE) else it } }
+                return
+            }
+            else -> Unit
+        }
         if (!engineReady) return
         var running = _items.value.count { it.state == State.RUNNING }
         val queued = _items.value.filter { it.state == State.QUEUED }
-        if (queued.isNotEmpty() && prefs.wifiOnly && !onWifi()) {
-            queued.forEach { change(it.id) { i -> i.copy(status = "Waiting for Wi‑Fi") } }
-            return
-        }
+        val held = queued.isNotEmpty() && prefs.wifiOnly && queued.any { !it.mobileDataOk } && !onWifi()
         for (item in queued) {
-            if (running >= prefs.parallel) break
-            running++
-            change(item.id) { it.copy(state = State.RUNNING, status = "Starting…", progress = 0f) }
-            jobs[item.id] = scope.launch { run(item.id, item.url, item.choice) }
+            if (held && !item.mobileDataOk) {
+                change(item.id) { it.copy(status = "Waiting for Wi‑Fi", wait = Wait.WIFI) }
+            } else if (running >= prefs.parallel) {
+                change(item.id) { it.copy(status = "Waiting", wait = Wait.TURN) }
+            } else {
+                running++
+                change(item.id) { it.copy(state = State.RUNNING, status = "Starting…", progress = 0f, wait = null) }
+                jobs[item.id] = scope.launch { run(item.id, item.url, item.choice) }
+            }
         }
-        if (_items.value.any { it.state == State.RUNNING || it.state == State.QUEUED }) {
+        if (_items.value.any { it.state == State.RUNNING || (it.state == State.QUEUED && it.wait != Wait.WIFI) }) {
             ContextCompat.startForegroundService(app, Intent(app, DownloadService::class.java))
         }
     }
@@ -302,8 +438,8 @@ object Downloads {
         } catch (e: Exception) {
             val cur = _items.value.firstOrNull { it.id == id }
             if (cur?.state == State.RUNNING) {
-                val msg = (e.message ?: "Download failed").lines().lastOrNull { it.isNotBlank() }?.removePrefix("ERROR: ")?.take(140)
-                change(id) { it.copy(state = State.FAILED, status = msg ?: "Download failed") }
+                val why = explain(e.message ?: "Download failed")
+                change(id) { failed(it, why) }
             }
         } finally {
             dir.deleteRecursively()
@@ -374,22 +510,32 @@ object Downloads {
 
     // ---- yt-dlp updates ----
 
-    fun updateNow() = scope.launch { doUpdate() }
+    /** Updates yt-dlp now. If yt-dlp failed to start, tries starting it again instead. */
+    fun updateNow() = scope.launch {
+        if (_engineState.value is EngineState.Failed) restartEngine() else if (engineReady) doUpdate()
+    }
 
     private fun maybeUpdate() {
         if (prefs.autoUpdate && System.currentTimeMillis() - prefs.lastUpdate >= prefs.updateEveryMs) doUpdate()
     }
 
     private fun doUpdate() {
-        _engine.value = "Updating yt-dlp…"
+        if (!updating.compareAndSet(false, true)) return
         try {
-            YoutubeDL.getInstance().updateYoutubeDL(app, YoutubeDL.UpdateChannel.STABLE)
-            prefs.lastUpdate = System.currentTimeMillis()
-        } catch (e: Exception) {
-            _engine.value = "Could not update yt-dlp: ${e.message?.take(80)}"
-            return
+            setEngine(EngineState.Updating(engineVersion))
+            try {
+                YoutubeDL.getInstance().updateYoutubeDL(app, YoutubeDL.UpdateChannel.STABLE)
+                prefs.lastUpdate = System.currentTimeMillis()
+            } catch (e: Exception) {
+                // The installed yt-dlp still works, so the engine stays ready and only reports the failed update.
+                setEngine(EngineState.Ready(engineVersion, explain(describe(e))))
+                return
+            }
+            engineVersion = YoutubeDL.getInstance().version(app) ?: engineVersion
+            setEngine(EngineState.Ready(engineVersion))
+        } finally {
+            updating.set(false)
         }
-        _engine.value = "yt-dlp " + (YoutubeDL.getInstance().version(app) ?: "")
     }
 
     // ---- persistence: waiting and interrupted links come back as stopped rows ----
@@ -399,7 +545,8 @@ object Downloads {
         _items.value.forEach {
             arr.put(JSONObject().put("id", it.id).put("url", it.url).put("title", it.title).put("thumb", it.thumb)
                 .put("state", it.state.name).put("name", it.savedName).put("uri", it.savedUri)
-                .put("choice", it.choice.encode()).put("seen", it.seen).put("files", it.files))
+                .put("choice", it.choice.encode()).put("seen", it.seen).put("files", it.files)
+                .put("error", it.failure?.raw).put("errorKind", it.failure?.kind?.name))
         }
         runCatching { File(app.filesDir, "queue.json").writeText(arr.toString()) }
     }
@@ -410,20 +557,25 @@ object Downloads {
         runCatching {
             val arr = JSONArray(f.readText())
             _items.value = (0 until arr.length()).map { arr.getJSONObject(it) }.map { o ->
-                val st = State.valueOf(o.getString("state"))
+                val stored = State.valueOf(o.getString("state"))
+                val kind = runCatching { ErrorKind.valueOf(o.optString("errorKind")) }.getOrNull()
+                // A row that failed only because yt-dlp couldn't start never really ran: bring it back as stopped.
+                val st = if (stored == State.FAILED && kind == ErrorKind.Engine) State.STOPPED else stored
                 val done = st == State.DONE
+                val failure = if (st == State.FAILED) o.optString("error").takeIf { it.isNotEmpty() && it != "null" }?.let { explainStored(it, kind) } else null
                 Item(
                     id = o.getLong("id"), url = o.getString("url"),
                     title = o.optString("title").takeIf { it.isNotEmpty() && it != "null" },
                     thumb = o.optString("thumb").takeIf { it.isNotEmpty() && it != "null" },
                     state = if (done || st == State.FAILED) st else State.STOPPED,
-                    status = if (done) "Done" else if (st == State.FAILED) "Failed" else "Stopped",
+                    status = if (done) "Done" else if (st == State.FAILED) failure?.summary ?: "Failed" else "Stopped",
                     progress = if (done) 1f else 0f,
                     savedName = o.optString("name").takeIf { it.isNotEmpty() && it != "null" },
                     savedUri = o.optString("uri").takeIf { it.isNotEmpty() && it != "null" },
                     choice = Choice.decode(o.optString("choice")) ?: prefs.defaultChoice,
                     seen = o.optBoolean("seen"),
                     files = o.optInt("files"),
+                    failure = failure,
                 )
             }
             nextId = maxOf(nextId, (_items.value.maxOfOrNull { it.id } ?: 0L) + 1)
