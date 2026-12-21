@@ -1,10 +1,15 @@
-"""Stand-in for yt-dlp used by smoke_test.py."""
+"""Stand-in for yt-dlp used by smoke_test.py. If FAKE_YTDLP_LOG is set, each call appends its arguments
+there as one JSON line."""
+import json
 import os
 import sys
 import tempfile
 import time
 
 args = sys.argv[1:]
+if os.environ.get("FAKE_YTDLP_LOG"):
+    with open(os.environ["FAKE_YTDLP_LOG"], "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(args) + "\n")
 
 
 def out(s):

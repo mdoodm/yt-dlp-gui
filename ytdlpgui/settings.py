@@ -94,12 +94,13 @@ DEFAULTS = {
     "thumbnails": True,
     "notify": True,
     "watch_clipboard": True,
+    "clean_links": True,
     # Appearance
     "theme": THEMES[0],
 }
 # Remembered across "Reset all options", which only covers the download options
 PERSISTENT_KEYS = ("advanced_mode", "log_open", "auto_update", "auto_update_asked", "last_update_check", "update_frequency",
-                   "parallel", "thumbnails", "notify", "watch_clipboard", "theme")
+                   "parallel", "thumbnails", "notify", "watch_clipboard", "clean_links", "theme")
 SIMPLE_TABS = ("General", "Format")
 SECRET_KEYS = ("password", "twofactor", "video_password")  # never written to settings.json
 SECRET_FLAGS = ("-p", "--password", "-2", "--twofactor", "--video-password")

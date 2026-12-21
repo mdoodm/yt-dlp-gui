@@ -202,12 +202,14 @@ class QueueMixin:
                 saved = json.load(fh).get("items", [])
         except (OSError, ValueError, AttributeError):
             return
+        saved = [d for d in saved if isinstance(d, dict) and isinstance(d.get("url"), str)]
+        urls = self._clean_urls([d["url"] for d in saved])  # rows saved before the setting existed
         self._restoring = True
         try:
-            for d in saved:
-                if not isinstance(d, dict) or not isinstance(d.get("url"), str):
-                    continue
-                item = self._enqueue(d["url"])
+            for d, url in zip(saved, urls):
+                item = self._enqueue(url)
+                if d.get("title") == d["url"]:
+                    d["title"] = url
                 state = d.get("state")
                 item["error"] = d.get("error")
                 if state in ("done", "failed"):

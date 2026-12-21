@@ -86,7 +86,8 @@ class SettingsWindowMixin:
         for r, (text, key) in enumerate((
                 ("Show titles and thumbnails while links wait", "thumbnails"),
                 ("Notify me when downloads finish", "notify"),
-                ("Offer links from the clipboard", "watch_clipboard")), start=1):
+                ("Offer links from the clipboard", "watch_clipboard"),
+                ("Remove tracking from links (si=, utm_…)", "clean_links")), start=1):
             ttk.Checkbutton(dl, text=text, variable=self.v[key], style="Tab.TCheckbutton").grid(
                 row=r, column=0, columnspan=3, sticky="w", pady=2)
 

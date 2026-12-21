@@ -2,6 +2,11 @@
 
 Desktop versions are tagged `vX.Y.Z` (Windows, Linux script and Flatpak). The Android app has its own version, tagged `android-vX.Y.Z`.
 
+## Desktop 1.4.1
+
+### Added
+- **Tracking removed from links.** Share parameters such as YouTube's `si=`, `utm_*` and `fbclid` are stripped before a link is queued or passed to yt-dlp, whether it is typed, pasted, dropped, offered from the clipboard or restored from the saved queue. Only parameters known to be tracking go; `v`, `list`, `t` and the rest stay. The log says what was removed. On by default; turn it off in Settings, Downloads.
+
 ## Desktop 1.4.0
 
 ### Added

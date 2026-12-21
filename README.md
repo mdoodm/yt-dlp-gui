@@ -38,6 +38,7 @@ A friendly front end for [yt-dlp](https://github.com/yt-dlp/yt-dlp) on Windows, 
 - **Playlists and clips:** single video or the whole playlist, item ranges, a download archive that skips videos you already have, time-range clips, split by chapter.
 - **Network:** rate limit, retries, concurrent fragments, sleep, proxy.
 - **Authentication:** cookies from your browser or a cookies file, username / password / 2FA, video passwords, `.netrc`. Passwords are never saved to disk and show as `********` in the preview and the log.
+- **Clean links:** tracking parameters such as YouTube's `si=`, `utm_*` and `fbclid` are removed before a link is queued (on by default; Settings, Downloads).
 - **Live log** with colour-coded output and a single updating progress line.
 - **Remembers your settings** between sessions (`%APPDATA%\yt-dlp-gui\settings.json` on Windows, `~/.config/yt-dlp-gui/settings.json` on Linux).
 

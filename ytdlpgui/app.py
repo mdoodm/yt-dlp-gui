@@ -15,6 +15,7 @@ from . import theme
 from .command import LINK_RE, cmd_text, common_args, download_args, extra_args, mask_secrets
 from .config import APP_DIR, APP_ID, APP_NAME, BUNDLE_DIR, CREATE_NO_WINDOW, EXE, FLATPAK, FROZEN, WINDOWS
 from .downloads import QueueMixin
+from .links import clean_link_info, summary as clean_summary
 from .settings import (ADVANCED_KEYS, AUDIO_FORMATS, AUDIO_QUALITIES, BROWSERS, CONTAINERS, DEFAULTS, FLAG_RE,
                        PERSISTENT_KEYS, PLAYLIST_MODES, RESOLUTIONS, SB_CATEGORIES, SB_MODES, SIMPLE_TABS,
                        SUB_FORMATS, TEMPLATES, THEMES, load_settings, save_settings)
@@ -474,8 +475,27 @@ class App(WidgetsMixin, SettingsWindowMixin, QueueMixin, ToolsMixin, UpdaterMixi
         return found
 
     # ------------------------------------------------------------ helpers
-    def _get_urls(self):
+    def _raw_urls(self):
         return [u.strip() for u in self.urls.get("1.0", "end").splitlines() if u.strip()]
+
+    def _get_urls(self):
+        """The links in the box, without tracking parameters if that setting is on."""
+        return self._clean_urls(self._raw_urls(), log=False)
+
+    def _clean_urls(self, urls, log=True):
+        """Strip known tracking parameters (si=, utm_…) when the setting is on; log one line if any went."""
+        if not self.v["clean_links"].get():
+            return list(urls)
+        out, changed, names = [], 0, []
+        for url in urls:
+            new, gone = clean_link_info(url)
+            out.append(new)
+            if gone:
+                changed += 1
+                names.extend(n for n in gone if n not in names)
+        if log and changed:
+            self._log(clean_summary(changed, names), "info")
+        return out
 
     def _val(self, key):
         v = self.v[key].get()
@@ -685,7 +705,7 @@ class App(WidgetsMixin, SettingsWindowMixin, QueueMixin, ToolsMixin, UpdaterMixi
         return exe
 
     def _download(self):
-        urls = self._get_urls()
+        urls = self._clean_urls(self._raw_urls())
         if not urls:
             self._need_link()
             return
@@ -759,12 +779,13 @@ class App(WidgetsMixin, SettingsWindowMixin, QueueMixin, ToolsMixin, UpdaterMixi
             return
         self._clip_seen = key  # offered once; copying something else offers again
         have = set(self._get_urls()) | {i["url"] for i in self.items}
-        links = [ln for ln in links if ln not in have]
+        links = [ln for ln in links if self._clean_urls([ln], log=False)[0] not in have]
         if not links:
             return
-        self._clip_links = links
+        self._clip_links = links  # cleaned (and logged) when they are added
         more = f" and {len(links) - 1} more" if len(links) > 1 else ""
-        self.clip_label.configure(text=f"Add {self._short(links[0], 60)}{more} from the clipboard?")
+        first = self._clean_urls(links[:1], log=False)[0]
+        self.clip_label.configure(text=f"Add {self._short(first, 60)}{more} from the clipboard?")
         self.clip_strip.pack(fill="x", pady=(10, 0))
 
     def _trim_notices(self):
@@ -781,8 +802,10 @@ class App(WidgetsMixin, SettingsWindowMixin, QueueMixin, ToolsMixin, UpdaterMixi
         self._hide_clip()
 
     def _add_links(self, links):
+        """Links from the clipboard offer or drag and drop go into the box already cleaned."""
         have = set(self._get_urls())
-        links = [ln for ln in links if ln not in have]
+        links = [ln for ln in dict.fromkeys(links) if self._clean_urls([ln], log=False)[0] not in have]
+        links = list(dict.fromkeys(self._clean_urls(links)))
         if links:
             existing = self.urls.get("1.0", "end").strip()
             self.urls.insert("end", ("\n" if existing else "") + "\n".join(links))
