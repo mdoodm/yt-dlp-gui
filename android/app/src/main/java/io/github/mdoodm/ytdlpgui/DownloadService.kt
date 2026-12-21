@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -60,15 +61,19 @@ class DownloadService : Service() {
     }
 
     private fun finish() {
-        val done = Downloads.batchDone.value
-        if (done > 0 && Downloads.prefs.notify && canNotify(this)) {
+        val done = Downloads.takeBatch()
+        val p = Downloads.prefs
+        if (done > 0 && p.notify && canNotify(this)) {
+            // The notification replaces the previous one, so it counts that one's downloads too until it is seen.
+            val total = FinishedNote.total(p.finishedUnseen, done)
+            p.finishedUnseen = total
+            val dismissed = PendingIntent.getBroadcast(this, 0, Intent(this, FinishedSeen::class.java), PendingIntent.FLAG_IMMUTABLE)
             val n = NotificationCompat.Builder(this, DONE_CH).setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle("Downloads finished")
-                .setContentText(if (done == 1) "1 download saved to Downloads/yt-dlp GUI" else "$done downloads saved to Downloads/yt-dlp GUI")
-                .setContentIntent(open()).setAutoCancel(true).build()
+                .setContentText(FinishedNote.text(total))
+                .setContentIntent(open()).setDeleteIntent(dismissed).setAutoCancel(true).build()
             getSystemService(NotificationManager::class.java).notify(FINISHED, n)
         }
-        Downloads.resetBatch()
         running = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         // Only if no newer start came in meanwhile; otherwise that start keeps the service going.
@@ -120,7 +125,24 @@ class DownloadService : Service() {
 
         fun canNotify(ctx: Context) = android.os.Build.VERSION.SDK_INT < 33 ||
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+        /** The person has seen the finished downloads (opened the app): clear the notification and start counting again. */
+        fun finishedSeen(ctx: Context) {
+            Downloads.prefs.finishedUnseen = 0
+            ctx.getSystemService(NotificationManager::class.java).cancel(FINISHED)
+        }
     }
+}
+
+/** The "Downloads finished" text. It covers every download saved since the notification was last dismissed or opened. Pure. */
+internal object FinishedNote {
+    fun total(unseen: Int, batch: Int): Int = unseen.coerceAtLeast(0) + batch
+    fun text(n: Int): String = if (n == 1) "1 download saved to Downloads/yt-dlp GUI" else "$n downloads saved to Downloads/yt-dlp GUI"
+}
+
+/** The "Downloads finished" notification was swiped away: the next one counts from zero. */
+class FinishedSeen : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) { Downloads.prefs.finishedUnseen = 0 }
 }
 
 /** Tiny service so the "Stop all" notification button works without an activity. */

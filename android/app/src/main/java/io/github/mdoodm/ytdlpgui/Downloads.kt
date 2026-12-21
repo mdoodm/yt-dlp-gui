@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -186,6 +187,10 @@ class Prefs(ctx: Context) {
     var cleanLinks: Boolean
         get() = sp.getBoolean("clean_links", true)
         set(v) = sp.edit().putBoolean("clean_links", v).apply()
+    /** Downloads counted in the "Downloads finished" notification that is still showing (0 once seen or dismissed). */
+    var finishedUnseen: Int
+        get() = sp.getInt("finished_unseen", 0)
+        set(v) = sp.edit().putInt("finished_unseen", v).apply()
     /** The share sheet has already asked for the notification permission once, so it doesn't ask on every share. */
     var notifyAsked: Boolean
         get() = sp.getBoolean("notify_asked", false)
@@ -529,7 +534,8 @@ object Downloads {
     /** The app is in the foreground again: start whatever couldn't start while it was in the background. */
     fun onForeground() { if (::prefs.isInitialized) pump() }
 
-    fun resetBatch() { _batchDone.value = 0 }
+    /** The downloads finished in this batch, and a new batch starts, in one step so none is missed. */
+    fun takeBatch(): Int = _batchDone.getAndUpdate { 0 }
 
     private suspend fun run(id: Long, url: String, choice: Choice) {
         val dir = File(app.cacheDir, "dl/$id").apply { deleteRecursively(); mkdirs() }

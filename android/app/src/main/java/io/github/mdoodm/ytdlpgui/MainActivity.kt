@@ -77,6 +77,8 @@ class MainActivity : ComponentActivity() {
         Playback.connect(this)
         // Downloads that couldn't start while the app was in the background (Android 12+ refuses the service) start now.
         Downloads.onForeground()
+        // Opening the app is seeing the finished downloads; the next notification counts from zero.
+        DownloadService.finishedSeen(this)
     }
 
     // Releasing the controller never stops playback: the service keeps playing in the background.

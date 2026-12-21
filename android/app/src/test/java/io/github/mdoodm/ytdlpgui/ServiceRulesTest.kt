@@ -63,3 +63,16 @@ class ControllerAccessTest {
         ).forEach { assertFalse("command $it", it in allowed) }
     }
 }
+
+class FinishedNoteTest {
+    @Test fun countsEveryDownloadSinceTheNotificationWasSeen() {
+        // One download finishes and is notified; a second finishes later, before the first notification was seen.
+        val first = FinishedNote.total(unseen = 0, batch = 1)
+        assertEquals("1 download saved to Downloads/yt-dlp GUI", FinishedNote.text(first))
+        val second = FinishedNote.total(unseen = first, batch = 1)
+        assertEquals("2 downloads saved to Downloads/yt-dlp GUI", FinishedNote.text(second))
+        // Seen or dismissed: counting starts again.
+        assertEquals(3, FinishedNote.total(unseen = 0, batch = 3))
+        assertEquals(1, FinishedNote.total(unseen = -4, batch = 1))
+    }
+}

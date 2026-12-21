@@ -74,6 +74,7 @@
             </intent-filter>
         </receiver>
         <receiver android:name=".InstallResult" android:exported="false" />
+        <receiver android:name=".FinishedSeen" android:exported="false" />
         <service android:name=".StopReceiverService" android:exported="false" />
     </application>
 </manifest>
