@@ -11,7 +11,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -60,7 +59,7 @@ internal fun thumbBitmap(url: String?): Bitmap? {
 @Composable
 internal fun Thumb(url: String?) {
     val bmp = thumbBitmap(url)
-    Box(Modifier.size(width = 88.dp, height = 50.dp).clip(RoundedCornerShape(8.dp)).background(Term.PanelHigh)) {
+    Box(Modifier.size(width = 88.dp, height = 50.dp).clip(Corners.Small).background(Palette.Raised2)) {
         bmp?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
     }
 }
