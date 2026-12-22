@@ -3,6 +3,7 @@ package io.github.mdoodm.ytdlpgui
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.SystemClock
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
 import androidx.annotation.OptIn
@@ -69,6 +70,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -98,6 +100,7 @@ import io.github.mdoodm.ytdlpgui.ui.Space
 import io.github.mdoodm.ytdlpgui.ui.appType
 import io.github.mdoodm.ytdlpgui.ui.keepScreenOn
 import io.github.mdoodm.ytdlpgui.ui.pathIcon
+import io.github.mdoodm.ytdlpgui.ui.screens.settings.largeFont
 import io.github.mdoodm.ytdlpgui.ui.openFile
 import io.github.mdoodm.ytdlpgui.ui.shareFile
 import io.github.mdoodm.ytdlpgui.ui.thumbBitmap
@@ -239,6 +242,34 @@ private fun SpeedChip(speed: Float) {
     }
 }
 
+/**
+ * The sleep timer as one chip that opens a menu. While a set time runs, the chip counts down ("Sleep 24:13"),
+ * updated while it is on screen; the timer itself runs in [PlaybackService].
+ */
+@Composable
+private fun SleepChip() {
+    val sleep by PlaybackService.sleep.collectAsState()
+    val now by produceState(SystemClock.elapsedRealtime(), sleep) {
+        while (sleep is Sleep.At) { value = SystemClock.elapsedRealtime(); delay(250) }
+    }
+    var open by remember { mutableStateOf(false) }
+    val current = SleepTimer.choice(sleep)
+    Box {
+        OptionChip(SleepTimer.label(sleep, now), selected = sleep != Sleep.Off, onClick = { open = true }, mono = sleep is Sleep.At,
+            modifier = Modifier.semantics { contentDescription = SleepTimer.spoken(sleep, now) })
+        DropdownMenu(open, { open = false }, shape = MaterialTheme.shapes.medium, containerColor = Palette.Raised2) {
+            SleepChoice.entries.forEach { c ->
+                DropdownMenuItem(
+                    text = { Text(c.label) },
+                    onClick = { open = false; Playback.setSleep(c) },
+                    leadingIcon = { if (c == current) Icon(Icons.Filled.Check, contentDescription = "Current") else Spacer(Modifier.size(24.dp)) },
+                    colors = MenuDefaults.itemColors(textColor = Palette.Ink, leadingIconColor = Palette.Signal),
+                )
+            }
+        }
+    }
+}
+
 /** "youtube.com · 720p · 412 MB" for the item playing, from its history entry. */
 private fun metaLine(now: NowPlaying, e: HistoryEntry?): String = listOfNotNull(
     e?.url?.let { runCatching { Uri.parse(it).host?.removePrefix("www.") }.getOrNull() }?.takeIf { it.isNotBlank() },
@@ -363,6 +394,7 @@ private fun PlayerControls(now: NowPlaying, entry: HistoryEntry?, player: Player
         Actions(Modifier.padding(top = Space.S, bottom = Space.L)) {
             if (now.hasText) OptionChip("Subtitles", now.textOn, { Playback.setSubtitles(!now.textOn) })
             SpeedChip(now.speed)
+            SleepChip()
             if (now.video) OptionChip("Fullscreen", false, onFullscreen)
         }
     }
@@ -428,6 +460,9 @@ fun PipPlayer() {
  * The mini-player: 64 dp on Raised, directly above the navigation bar, with a 2 dp Signal progress hairline on top.
  * Tap opens the full player; swipe sideways or the Close button stops playback. TalkBack reads the tappable part as
  * one item ("Now playing: …"), then Play or Pause, then Close player.
+ *
+ * At a large font it drops the time line and keeps the title to one line, and it never grows past
+ * [MiniLayout.maxHeight], so it doesn't cover much of the screen. Play and Close stay 48 dp.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -435,10 +470,12 @@ fun MiniPlayer(onOpen: () -> Unit) {
     val now by Playback.now.collectAsState()
     val player by Playback.controller.collectAsState()
     if (!now.loaded) return
+    val big = largeFont()
+    val maxH = MiniLayout.maxHeight(LocalConfiguration.current.screenHeightDp.toFloat()).dp
     key(now.id) {
         val state = rememberSwipeToDismissBoxState(confirmValueChange = { v -> if (v != SwipeToDismissBoxValue.Settled) Playback.close(); true })
         SwipeToDismissBox(state, backgroundContent = { Box(Modifier.fillMaxSize().background(Palette.Ground)) }) {
-            Box(Modifier.fillMaxWidth().heightIn(min = MiniHeight).background(Palette.Raised)) {
+            Box(Modifier.fillMaxWidth().heightIn(min = MiniHeight, max = maxH).background(Palette.Raised)) {
                 val pos = rememberPosition(player)
                 Row(Modifier.fillMaxWidth().heightIn(min = MiniHeight).windowInsetsPadding(Bars.only(WindowInsetsSides.Horizontal))
                     .padding(end = Space.XS), verticalAlignment = Alignment.CenterVertically) {
@@ -446,10 +483,11 @@ fun MiniPlayer(onOpen: () -> Unit) {
                         .clickable(onClickLabel = "Open player", role = Role.Button, onClick = onOpen)
                         .semantics(mergeDescendants = true) { contentDescription = "Now playing: ${now.title}" }
                         .padding(start = Space.M), verticalAlignment = Alignment.CenterVertically) {
-                        Artwork(now, Modifier.size(width = 64.dp, height = 40.dp).clip(MaterialTheme.shapes.small), iconSize = 20.dp)
+                        // Square and narrower at a large font, leaving the title more room.
+                        Artwork(now, Modifier.size(width = if (big) 40.dp else 64.dp, height = 40.dp).clip(MaterialTheme.shapes.small), iconSize = 20.dp)
                         Column(Modifier.weight(1f).padding(horizontal = Space.M).clearAndSetSemantics { }) {
                             Text(now.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = Palette.Ink)
-                            Text("${TimeFmt.clock(pos)} / ${TimeFmt.clock(now.durationMs)}", style = MaterialTheme.appType.tabular,
+                            if (!big) Text("${TimeFmt.clock(pos)} / ${TimeFmt.clock(now.durationMs)}", style = MaterialTheme.appType.tabular,
                                 color = Palette.Ink2, maxLines = 1)
                         }
                     }
