@@ -1,14 +1,18 @@
 package io.github.mdoodm.ytdlpgui.ui.screens
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,7 +20,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -28,11 +39,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -40,19 +53,28 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.mdoodm.ytdlpgui.FolderMedia
 import io.github.mdoodm.ytdlpgui.FolderScan
 import io.github.mdoodm.ytdlpgui.Choice
+import io.github.mdoodm.ytdlpgui.Deletion
 import io.github.mdoodm.ytdlpgui.Downloads
+import io.github.mdoodm.ytdlpgui.FileDelete
 import io.github.mdoodm.ytdlpgui.History
 import io.github.mdoodm.ytdlpgui.HistoryEntry
+import io.github.mdoodm.ytdlpgui.HistoryFilter
 import io.github.mdoodm.ytdlpgui.HistoryFormat
+import io.github.mdoodm.ytdlpgui.KindFilter
 import io.github.mdoodm.ytdlpgui.MediaKind
 import io.github.mdoodm.ytdlpgui.fileExists
+import io.github.mdoodm.ytdlpgui.ui.Actions
 import io.github.mdoodm.ytdlpgui.ui.EmptyState
+import io.github.mdoodm.ytdlpgui.ui.IconKey
+import io.github.mdoodm.ytdlpgui.ui.OptionChip
+import io.github.mdoodm.ytdlpgui.ui.fieldColors
 import io.github.mdoodm.ytdlpgui.ui.KeyRole
 import io.github.mdoodm.ytdlpgui.ui.MenuAction
 import io.github.mdoodm.ytdlpgui.ui.OverflowMenu
@@ -69,12 +91,13 @@ import io.github.mdoodm.ytdlpgui.ui.screens.settings.listPadding
 import io.github.mdoodm.ytdlpgui.ui.rememberNotifier
 import io.github.mdoodm.ytdlpgui.ui.shareFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * The History tab: flat rows grouped by day. Tapping a row plays it ([onPlay]); the overflow and TalkBack custom
- * actions hold Open with, Share, Download again and Remove (with Undo). [onBack] goes to the Queue, offered as
- * "View" after Download again instead of jumping there.
+ * The History tab: a search field and kind chips, then flat rows grouped by day. Tapping a row plays it ([onPlay]);
+ * the overflow and TalkBack custom actions hold Open with, Share, Download again, Remove (with Undo) and Delete file.
+ * [onBack] goes to the Queue, offered as "View" after Download again instead of jumping there.
  */
 @Composable
 internal fun HistoryScreen(padding: PaddingValues, onPlay: (HistoryEntry) -> Unit, onBack: () -> Unit) {
@@ -94,17 +117,68 @@ internal fun HistoryScreen(padding: PaddingValues, onPlay: (HistoryEntry) -> Uni
         }
     }
     var confirm by remember { mutableStateOf(false) }
+
+    var query by rememberSaveable { mutableStateOf("") }
+    var kind by rememberSaveable { mutableStateOf(KindFilter.All) }
+    val filtering = HistoryFilter.active(query, kind)
+    val clearSearch = { query = ""; kind = KindFilter.All }
+    BackHandler(enabled = query.isNotEmpty()) { query = "" }
+    val shown = remember(entries, query, kind) { HistoryFilter.apply(entries, query, kind) }
+    val shownFolder = remember(folder, query, kind) { HistoryFilter.apply(folder, query, kind) }
+
     val now = remember(entries) { System.currentTimeMillis() }
-    val groups = remember(entries, now) { HistoryFormat.groupByDay(entries, now) }
+    val groups = remember(shown, now) { HistoryFormat.groupByDay(shown, now) }
+
+    // Delete file: confirm, delete, and ask Android when the file belongs to another app. Ids and URIs are kept
+    // across rotation, since the system's own dialog can outlive this screen.
+    var deleteId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var consentId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var consentUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var consentRetry by rememberSaveable { mutableStateOf(false) }
+    val app = ctx.applicationContext
+    val finished = { id: Long, r: Deletion ->
+        if (r == Deletion.Done) FileDelete.scope.launch { FileDelete.forget(app, id); notifier.message("Deleted.") }
+        else notifier.message("Couldn't delete that file. Try again, or delete it in the Files app.")
+    }
+    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+        val id = consentId; val uri = consentUri; val retry = consentRetry
+        consentId = null; consentUri = null
+        if (id == null || uri == null) return@rememberLauncherForActivityResult
+        if (res.resultCode != Activity.RESULT_OK) notifier.message("The file wasn't deleted.")
+        else FileDelete.scope.launch { finished(id, FileDelete.afterConsent(app, Uri.parse(uri), retry)) }
+    }
+    val delete = { e: HistoryEntry ->
+        FileDelete.scope.launch {
+            when (val r = FileDelete.delete(app, Uri.parse(e.uri))) {
+                is Deletion.Ask -> {
+                    consentId = e.id; consentUri = e.uri; consentRetry = r.retry
+                    runCatching { consent.launch(IntentSenderRequest.Builder(r.sender).build()) }
+                        .onFailure { consentId = null; consentUri = null; finished(e.id, Deletion.Failed) }
+                }
+                else -> finished(e.id, r)
+            }
+        }
+        Unit
+    }
+
     LazyColumn(Modifier.fillMaxSize(), contentPadding = listPadding(padding, margin = 0.dp)) {
         if (entries.isEmpty() && folder.isEmpty()) {
             item(key = "empty") {
                 EmptyState("No downloads yet", "Files you download appear here, ready to play. They're saved in Downloads › yt-dlp GUI.")
             }
-        } else if (entries.isNotEmpty()) {
+        } else {
+            item(key = "search") { SearchBar(query, { query = it }, kind, { kind = it }) }
+        }
+        if (filtering && shown.isEmpty() && shownFolder.isEmpty()) {
+            item(key = "no-matches") {
+                val body = if (query.isBlank()) "There are no ${kind.label.lowercase()} files here." else "Nothing matches \u201c${query.trim()}\u201d."
+                EmptyState("No matches", body, actionLabel = "Clear search", onAction = clearSearch)
+            }
+        } else if (shown.isNotEmpty()) {
             item(key = "header") {
                 Row(Modifier.fillMaxWidth().padding(start = Space.L, top = Space.S), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (entries.size == 1) "1 download" else "${entries.size} downloads", color = Palette.Ink2,
+                    val total = if (entries.size == 1) "1 download" else "${entries.size} downloads"
+                    Text(if (filtering) "${shown.size} of $total" else total, color = Palette.Ink2,
                         style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).semantics { heading() })
                     OverflowMenu(listOf(MenuAction("Clear history", { confirm = true }, destructive = true)), "More history options")
                 }
@@ -116,30 +190,31 @@ internal fun HistoryScreen(padding: PaddingValues, onPlay: (HistoryEntry) -> Uni
                     modifier = Modifier.padding(start = Space.L, end = Space.L, top = Space.L, bottom = Space.XS).semantics { heading() })
             }
             items(list, key = { it.id }) { e ->
-                HistoryRow(e, notifier, onPlay, onBack, now)
+                HistoryRow(e, notifier, onPlay, onBack, { deleteId = e.id }, now)
                 if (e != list.last()) HorizontalDivider(Modifier.padding(start = Space.L), color = Palette.Rule)
             }
         }
         // Other audio and video in the download folder: files taken off this list, or put there by another app.
-        if (folder.isNotEmpty() || !seeOthers) {
+        val askAccess = !seeOthers && !filtering
+        if (shownFolder.isNotEmpty() || askAccess) {
             item(key = "folder") {
                 Column(Modifier.fillMaxWidth().padding(start = Space.L, end = Space.L, top = Space.XL, bottom = Space.XS)) {
-                    Text((if (entries.isEmpty()) "In Downloads › yt-dlp GUI" else "Also in this folder") + (if (folder.isEmpty()) "" else " (${folder.size})"), color = Palette.Ink2,
+                    Text((if (shown.isEmpty()) "In Downloads › yt-dlp GUI" else "Also in this folder") + (if (shownFolder.isEmpty()) "" else " (${shownFolder.size})"), color = Palette.Ink2,
                         style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
                     Text("Audio and video in Downloads › yt-dlp GUI that aren't in your history.", color = Palette.Ink2,
                         style = MaterialTheme.appType.meta)
                 }
             }
-            if (!seeOthers) item(key = "folder-access") {
+            if (askAccess) item(key = "folder-access") {
                 Row(Modifier.fillMaxWidth().padding(start = Space.L, end = Space.S), verticalAlignment = Alignment.CenterVertically) {
                     Text("Files other apps saved here are hidden.", color = Palette.Ink2, style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.weight(1f))
                     TextKey("Show them", { ask.launch(FolderMedia.permissions) })
                 }
             }
-            items(folder, key = { it.id }) { e ->
-                HistoryRow(e, notifier, onPlay, onBack, now)
-                if (e != folder.last()) HorizontalDivider(Modifier.padding(start = Space.L), color = Palette.Rule)
+            items(shownFolder, key = { it.id }) { e ->
+                HistoryRow(e, notifier, onPlay, onBack, { deleteId = e.id }, now)
+                if (e != shownFolder.last()) HorizontalDivider(Modifier.padding(start = Space.L), color = Palette.Rule)
             }
         }
     }
@@ -156,18 +231,50 @@ internal fun HistoryScreen(padding: PaddingValues, onPlay: (HistoryEntry) -> Uni
         },
         dismissButton = { TextKey("Cancel", { confirm = false }, role = KeyRole.Neutral) },
     )
+    val target = deleteId?.let { FolderMedia.find(it) }
+    if (deleteId != null && target == null) LaunchedEffect(deleteId) { deleteId = null }
+    if (target != null) AlertDialog(
+        onDismissRequest = { deleteId = null }, containerColor = Palette.Raised2,
+        title = { Text("Delete ${displayTitle(target)}?") },
+        text = { Text("The file is removed from your phone. This can't be undone.") },
+        confirmButton = { TextKey("Delete", { deleteId = null; delete(target) }, role = KeyRole.Destructive) },
+        dismissButton = { TextKey("Cancel", { deleteId = null }, role = KeyRole.Neutral) },
+    )
 }
 
+/** The search field and the All / Audio / Video chips at the top of History. */
 @Composable
-private fun HistoryRow(e: HistoryEntry, notifier: Notifier, onPlay: (HistoryEntry) -> Unit, onBack: () -> Unit, now: Long) {
+private fun SearchBar(query: String, onQuery: (String) -> Unit, kind: KindFilter, onKind: (KindFilter) -> Unit) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    Column(Modifier.fillMaxWidth().padding(start = Space.L, end = Space.L, top = Space.S), verticalArrangement = Arrangement.spacedBy(Space.S)) {
+        OutlinedTextField(
+            value = query, onValueChange = onQuery, modifier = Modifier.fillMaxWidth(), singleLine = true,
+            label = { Text("Search downloads") },
+            leadingIcon = { Icon(Icons.Filled.Search, null) },
+            trailingIcon = if (query.isEmpty()) null else { { IconKey(Icons.Filled.Close, "Clear search", { onQuery("") }) } },
+            shape = MaterialTheme.shapes.medium, textStyle = MaterialTheme.typography.bodyLarge,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+            colors = fieldColors(),
+        )
+        Actions { KindFilter.entries.forEach { k -> OptionChip(k.label, kind == k, { onKind(k) }) } }
+    }
+}
+
+/** The row title: the video title, or the file name without its extension for files found in the folder. */
+private fun displayTitle(e: HistoryEntry) = e.title ?: if (FolderScan.isFolderEntry(e)) e.name.substringBeforeLast('.') else e.name
+
+@Composable
+private fun HistoryRow(e: HistoryEntry, notifier: Notifier, onPlay: (HistoryEntry) -> Unit, onBack: () -> Unit, onDelete: () -> Unit, now: Long) {
     val ctx = LocalContext.current
     // A file found in the folder rather than downloaded: no link to download again and no history entry to remove.
     val loose = FolderScan.isFolderEntry(e)
     // Null while checking; false when the file was moved or deleted in a file manager.
     val exists by produceState<Boolean?>(null, e.uri) { value = withContext(Dispatchers.IO) { fileExists(ctx, Uri.parse(e.uri)) } }
     val missing = exists == false
-    val title = e.title ?: if (loose) e.name.substringBeforeLast('.') else e.name
+    val title = displayTitle(e)
     val playable = MediaKind.playable(e.name)
+    val canDelete = exists == true
 
     val remove = {
         val r = History.remove(e.id)
@@ -192,31 +299,23 @@ private fun HistoryRow(e: HistoryEntry, notifier: Notifier, onPlay: (HistoryEntr
         else -> HistoryFormat.meta(e)
     }
     val textColor = if (missing) Palette.Ink2 else Palette.Ink
+    val thumb = e.thumb ?: e.uri.takeIf { loose && !missing }
 
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(MaterialTheme.shapes.medium)
-            .clickable(onClickLabel = defaultLabel, role = Role.Button, onClick = default)
-            .semantics(mergeDescendants = true) {
-                if (missing) stateDescription = "File moved or deleted"
-                customActions = listOfNotNull(
-                    CustomAccessibilityAction("Open with") { open(); true },
-                    CustomAccessibilityAction("Share") { share(); true },
-                    CustomAccessibilityAction("Download again") { again(); true }.takeIf { !loose },
-                    CustomAccessibilityAction("Remove from history") { remove(); true }.takeIf { !loose },
-                )
-            }
-            .padding(start = Space.L, top = Space.S, bottom = Space.S),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Space.M),
-    ) {
-        val big = largeFont()
-        // At large font sizes the thumbnail goes, so the title gets the width it needs.
-        if (!big) Thumb(e.thumb ?: e.uri.takeIf { loose && !missing })
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, color = textColor, maxLines = if (big) 4 else 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-            Text(meta, color = Palette.Ink2, style = MaterialTheme.appType.meta)
+    val rowModifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(MaterialTheme.shapes.medium)
+        .clickable(onClickLabel = defaultLabel, role = Role.Button, onClick = default)
+        .semantics(mergeDescendants = true) {
+            if (missing) stateDescription = "File moved or deleted"
+            customActions = listOfNotNull(
+                CustomAccessibilityAction("Open with") { open(); true },
+                CustomAccessibilityAction("Share") { share(); true },
+                CustomAccessibilityAction("Download again") { again(); true }.takeIf { !loose },
+                CustomAccessibilityAction("Remove from history") { remove(); true }.takeIf { !loose },
+                CustomAccessibilityAction("Delete file") { onDelete(); true }.takeIf { canDelete },
+            )
         }
-        // Touch only: TalkBack users get the same actions as custom actions on the row.
+        .padding(start = Space.L, top = Space.S, bottom = Space.S)
+    // Touch only: TalkBack users get the same actions as custom actions on the row.
+    val menu = @Composable {
         OverflowMenu(
             listOfNotNull(
                 MenuAction("Play", { onPlay(e) }).takeIf { playable && !missing },
@@ -224,9 +323,32 @@ private fun HistoryRow(e: HistoryEntry, notifier: Notifier, onPlay: (HistoryEntr
                 MenuAction("Share", share),
                 MenuAction("Download again", again).takeIf { !loose },
                 MenuAction("Remove from history", remove, destructive = true).takeIf { !loose },
+                MenuAction("Delete file", onDelete, destructive = true).takeIf { canDelete },
             ),
             "More for $title",
             Modifier.clearAndSetSemantics { },
         )
+    }
+    val text = @Composable { lines: Int ->
+        Text(title, color = textColor, maxLines = lines, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+        Text(meta, color = Palette.Ink2, style = MaterialTheme.appType.meta)
+    }
+
+    if (largeFont()) {
+        // Large text: the thumbnail and the menu share the top line, so the title below gets the full width.
+        Column(rowModifier, verticalArrangement = Arrangement.spacedBy(Space.XS)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Thumb(thumb)
+                Spacer(Modifier.weight(1f))
+                menu()
+            }
+            Column(Modifier.fillMaxWidth().padding(end = Space.L), verticalArrangement = Arrangement.spacedBy(2.dp)) { text(4) }
+        }
+    } else {
+        Row(rowModifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.M)) {
+            Thumb(thumb)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) { text(2) }
+            menu()
+        }
     }
 }
