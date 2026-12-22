@@ -12,7 +12,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 
 /** A file MediaStore lists in the download folder. [mediaId] is its MediaStore id; [folder] its relative path. */
 data class FolderFile(val mediaId: Long, val name: String, val folder: String, val size: Long, val modified: Long, val uri: String)
@@ -24,20 +27,30 @@ object FolderScan {
     /** Entries for files in the folder are the only ones with negative ids (history ids are clock times). */
     fun isFolderEntry(e: HistoryEntry) = e.id < 0
 
+    /** The MediaStore id at the end of a content URI, or null. */
+    fun mediaId(uri: String): Long? = uri.substringAfterLast('/').toLongOrNull()
+
     /**
      * Playable files that History doesn't already list, newest first, as entries the player and History rows can use.
      * A file and its history entry share the MediaStore id at the end of the URI, whichever collection the URI names.
+     * Files whose id is in [gone] (deleted by this app) are left out, in case a scan still sees them.
      */
-    fun entries(files: List<FolderFile>, history: List<HistoryEntry>): List<HistoryEntry> {
-        val known = history.mapNotNull { it.uri.substringAfterLast('/').toLongOrNull() }.toSet()
+    fun entries(files: List<FolderFile>, history: List<HistoryEntry>, gone: Set<Long> = emptySet()): List<HistoryEntry> {
+        val known = history.mapNotNull { mediaId(it.uri) }.toSet()
         return files.asSequence()
-            .filter { it.mediaId > 0 && it.mediaId !in known && MediaKind.playable(it.name) }
+            .filter { it.mediaId > 0 && it.mediaId !in known && it.mediaId !in gone && MediaKind.playable(it.name) }
             .distinctBy { it.mediaId }
             .sortedWith(compareByDescending<FolderFile> { it.modified }.thenBy { it.name.lowercase() })
             .map {
                 HistoryEntry(id = -it.mediaId, url = "", title = null, thumb = null, finishedAt = it.modified, size = it.size,
                     name = it.name, uri = it.uri, location = it.folder.trim().trimEnd('/'))
             }.toList()
+    }
+
+    /** [list] without the file at [uri], matched by URI or by MediaStore id (the same file in another collection). */
+    fun without(list: List<HistoryEntry>, uri: String): List<HistoryEntry> {
+        val id = mediaId(uri)
+        return list.filterNot { it.uri == uri || (id != null && mediaId(it.uri) == id) }
     }
 }
 
@@ -61,14 +74,39 @@ object FolderMedia {
 
     fun canSeeOthers(ctx: Context) = permissions.all { ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED }
 
+    /** Bumped by every refresh and delete; a scan publishes only if nothing newer started meanwhile. */
+    private val generation = AtomicLong()
+    private val scanning = Mutex()
+    /** MediaStore ids of files this app deleted (ids never repeat), kept out even if a scan still lists them. */
+    private val gone = HashSet<Long>()
+
+    /** Rescans the folder. Latest wins: a scan that a newer refresh or a delete overtook throws its result away. */
     suspend fun refresh(ctx: Context) {
         val app = ctx.applicationContext
-        val files = withContext(Dispatchers.IO) { scan(app) }
-        _entries.value = FolderScan.entries(files, History.entries.value)
+        val gen = generation.incrementAndGet()
+        scanning.withLock {
+            if (gen != generation.get()) return  // a newer refresh is queued behind this one
+            val files = withContext(Dispatchers.IO) { scan(app) }
+            publish(gen, files)
+        }
     }
 
     /** Blocking scan, for the playback service when it starts with nothing loaded (e.g. a headset Play after a restart). */
-    fun refreshNow(ctx: Context) { _entries.value = FolderScan.entries(scan(ctx.applicationContext), History.entries.value) }
+    fun refreshNow(ctx: Context) {
+        val gen = generation.incrementAndGet()
+        publish(gen, scan(ctx.applicationContext))
+    }
+
+    /** The file at [uri] was deleted: take it off the list now, and stop scans already running from putting it back. */
+    fun drop(uri: String) = synchronized(this) {
+        generation.incrementAndGet()
+        FolderScan.mediaId(uri)?.let { gone += it }
+        _entries.value = FolderScan.without(_entries.value, uri)
+    }
+
+    private fun publish(gen: Long, files: List<FolderFile>) = synchronized(this) {
+        if (gen == generation.get()) _entries.value = FolderScan.entries(files, History.entries.value, gone)
+    }
 
     /**
      * Downloads holds this app's own files of any type; the Audio and Video collections add other apps' files when
