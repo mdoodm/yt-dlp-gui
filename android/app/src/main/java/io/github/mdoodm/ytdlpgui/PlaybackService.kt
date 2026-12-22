@@ -2,8 +2,10 @@ package io.github.mdoodm.ytdlpgui
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -11,19 +13,26 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionCommands
+import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Plays downloaded files. As a MediaSessionService it gives background and lock-screen playback, the media
  * notification, headset and Bluetooth buttons, and audio focus. The UI talks to it through a MediaController
- * (see [Playback]). It also remembers where each item was left ([ResumePositions]) and skips missing files.
+ * (see [Playback]). It also remembers where each item was left ([ResumePositions]), skips missing files and runs
+ * the sleep timer ([sleep]), so the timer fires with the screen locked and the activity gone.
  */
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
@@ -34,6 +43,9 @@ class PlaybackService : MediaSessionService() {
     private var lastPos = 0L
     private var lastDur = 0L
     private var ticks = 0
+
+    /** True while the sleep timer has turned the volume down; it goes back to full when the timer ends. */
+    private var fading = false
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -56,6 +68,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
+        _sleep.value = Sleep.Off
         session?.run {
             snapshot(player); saveLast()
             player.release()
@@ -78,11 +91,26 @@ class PlaybackService : MediaSessionService() {
                 controller.packageName == MediaSession.ControllerInfo.LEGACY_CONTROLLER_PACKAGE_NAME ||
                 session.isMediaNotificationController(controller) || session.isAutomotiveController(controller) ||
                 session.isAutoCompanionController(controller)
+            // Only this app's own controller may set the sleep timer.
+            if (controller.packageName == packageName) return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().add(SLEEP_COMMAND).build())
+                .build()
             if (trusted) return MediaSession.ConnectionResult.AcceptedResultBuilder(session).build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailablePlayerCommands(Player.Commands.Builder().addAll(*ControllerAccess.UNTRUSTED_COMMANDS.toIntArray()).build())
                 .setAvailableSessionCommands(SessionCommands.EMPTY)
                 .build()
+        }
+
+        /** The sleep timer, from this app's own controller only: [SLEEP_MINUTES] is a [SleepChoice.minutes]. */
+        override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo, customCommand: SessionCommand, args: Bundle):
+            ListenableFuture<SessionResult> {
+            if (customCommand.customAction != SLEEP_ACTION) return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+            if (controller.packageName != packageName) return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
+            val choice = SleepChoice.of(args.getInt(SLEEP_MINUTES, Int.MIN_VALUE))
+                ?: return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE))
+            setSleep(SleepTimer.start(choice, SystemClock.elapsedRealtime()))
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
 
         /** Resolves the ids a controller sent. Unknown ids are dropped; if none is known the request fails. */
@@ -128,6 +156,36 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    /**
+     * Starts, changes or cancels the sleep timer. A set time is checked on [main]; the end of the item uses
+     * ExoPlayer's pause at the end of media items, turned off again once it has paused (see [tracker]).
+     */
+    @OptIn(UnstableApi::class)
+    private fun setSleep(s: Sleep) {
+        val p = session?.player as? ExoPlayer
+        main.removeCallbacks(sleepTick)
+        if (fading) { p?.volume = 1f; fading = false }
+        p?.pauseAtEndOfMediaItems = s == Sleep.EndOfItem
+        _sleep.value = if (p == null) Sleep.Off else s
+        if (p != null && s is Sleep.At) main.post(sleepTick)
+    }
+
+    /** Fades out over the last few seconds of a set-time sleep timer, then pauses. The queue stays as it is. */
+    private val sleepTick = object : Runnable {
+        override fun run() {
+            val p = session?.player ?: return
+            val left = SleepTimer.remaining(_sleep.value, SystemClock.elapsedRealtime()) ?: return
+            if (left <= 0) {
+                p.pause()
+                setSleep(Sleep.Off)
+                return
+            }
+            val v = SleepTimer.volume(left)
+            if (v < 1f) { fading = true; p.volume = v }
+            main.postDelayed(this, SleepTimer.nextCheck(left))
+        }
+    }
+
     private val tracker = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             val p = session?.player ?: return
@@ -157,8 +215,20 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            // "End of this item" has paused playback: done, so the next item plays normally after Play.
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM && _sleep.value == Sleep.EndOfItem) setSleep(Sleep.Off)
+        }
+
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            // Playback closed (the queue was cleared): no timer left to run.
+            if (timeline.isEmpty && _sleep.value != Sleep.Off) setSleep(Sleep.Off)
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) {
+                // The last item ended by itself, which is where "End of this item" would have paused anyway.
+                if (_sleep.value == Sleep.EndOfItem) setSleep(Sleep.Off)
                 lastId?.let { ResumePositions.finish(it) }
                 lastId = null
             }
@@ -181,6 +251,20 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         const val SKIP_MS = 10_000L
+
+        private const val SLEEP_ACTION = "io.github.mdoodm.ytdlpgui.SLEEP_TIMER"
+        /** The [SleepChoice.minutes] argument of [SLEEP_COMMAND]. */
+        const val SLEEP_MINUTES = "minutes"
+        /** Sets the sleep timer; only this app's own controller gets it. */
+        val SLEEP_COMMAND = SessionCommand(SLEEP_ACTION, Bundle.EMPTY)
+
+        private val _sleep = MutableStateFlow<Sleep>(Sleep.Off)
+
+        /**
+         * The sleep timer, for the UI. The service and the UI share one process, so a StateFlow is simpler and more
+         * direct than session extras; it is set only here, from the main thread.
+         */
+        val sleep: StateFlow<Sleep> = _sleep.asStateFlow()
     }
 }
 

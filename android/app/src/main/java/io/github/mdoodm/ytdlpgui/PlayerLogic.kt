@@ -254,3 +254,15 @@ object TimeFmt {
 
     val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 }
+
+/** Size limits for the mini-player, so a large font never lets it take over the screen. */
+object MiniLayout {
+    /** Its usual height, and the least: room for a 48 dp button with padding. */
+    const val MIN_DP = 64f
+
+    /** The most it may grow to, whatever the font size. */
+    const val MAX_DP = 96f
+
+    /** The tallest it may be on a screen [screenHeightDp] tall: an eighth of the screen, between [MIN_DP] and [MAX_DP]. */
+    fun maxHeight(screenHeightDp: Float): Float = (screenHeightDp / 8f).coerceIn(MIN_DP, MAX_DP)
+}

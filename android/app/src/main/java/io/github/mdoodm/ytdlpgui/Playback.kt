@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
+import android.os.Bundle
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
@@ -119,6 +120,11 @@ object Playback {
     fun togglePlay() { controller.value?.let { if (it.isPlaying) it.pause() else { if (it.playbackState == Player.STATE_ENDED) it.seekTo(0); it.play() } } }
 
     fun setSpeed(x: Float) { controller.value?.setPlaybackSpeed(x) }
+
+    /** Sets or cancels the sleep timer. It runs in [PlaybackService]; its state is [PlaybackService.sleep]. */
+    fun setSleep(choice: SleepChoice) {
+        controller.value?.sendCustomCommand(PlaybackService.SLEEP_COMMAND, Bundle().apply { putInt(PlaybackService.SLEEP_MINUTES, choice.minutes) })
+    }
 
     fun setSubtitles(on: Boolean) {
         val c = controller.value ?: return
