@@ -86,13 +86,16 @@ object FileDelete {
         else withContext(Dispatchers.IO) { if (fileExists(ctx, uri)) Deletion.Failed else Deletion.Done }
 
     /**
-     * Everything that pointed at the deleted file of entry [id]: its resume position, its history entry (no Undo, the
-     * file is gone; folder entries have none), and the player's queue. Call on the main thread.
+     * Everything that pointed at the deleted file [uri] of entry [id]: its row in the folder list, its resume position
+     * and last-played mark, its history entry (no Undo, the file is gone; folder entries have none), and the player's
+     * queue. Call on the main thread.
      */
-    suspend fun forget(ctx: Context, id: Long) {
+    suspend fun forget(ctx: Context, id: Long, uri: String) {
+        FolderMedia.drop(uri)
         dropFromPlayer(id)
         History.remove(id)
-        withContext(Dispatchers.IO) { ResumePositions.finish(id) }
+        // A tombstone: the playback service may still save a position or last-played mark for it while it catches up.
+        withContext(Dispatchers.IO) { ResumePositions.forget(id) }
         FolderMedia.refresh(ctx)
     }
 

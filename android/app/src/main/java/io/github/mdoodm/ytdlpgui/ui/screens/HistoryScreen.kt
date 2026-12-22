@@ -120,9 +120,15 @@ internal fun HistoryScreen(padding: PaddingValues, onPlay: (HistoryEntry) -> Uni
 
     var query by rememberSaveable { mutableStateOf("") }
     var kind by rememberSaveable { mutableStateOf(KindFilter.All) }
-    val filtering = HistoryFilter.active(query, kind)
     val clearSearch = { query = ""; kind = KindFilter.All }
-    BackHandler(enabled = query.isNotEmpty()) { query = "" }
+    // Nothing at all to list: only the empty state shows, with no search bar, so the search is ignored, and cleared
+    // when the last file goes (not on a fresh start, where the folder scan may simply not have finished yet).
+    val nothing = entries.isEmpty() && folder.isEmpty()
+    val searchShown = !nothing
+    var hadAny by remember { mutableStateOf(false) }
+    LaunchedEffect(nothing) { if (!nothing) hadAny = true else if (hadAny) { hadAny = false; clearSearch() } }
+    val filtering = searchShown && HistoryFilter.active(query, kind)
+    BackHandler(enabled = searchShown && query.isNotEmpty()) { query = "" }
     val shown = remember(entries, query, kind) { HistoryFilter.apply(entries, query, kind) }
     val shownFolder = remember(folder, query, kind) { HistoryFilter.apply(folder, query, kind) }
 
@@ -136,8 +142,8 @@ internal fun HistoryScreen(padding: PaddingValues, onPlay: (HistoryEntry) -> Uni
     var consentUri by rememberSaveable { mutableStateOf<String?>(null) }
     var consentRetry by rememberSaveable { mutableStateOf(false) }
     val app = ctx.applicationContext
-    val finished = { id: Long, r: Deletion ->
-        if (r == Deletion.Done) FileDelete.scope.launch { FileDelete.forget(app, id); notifier.message("Deleted.") }
+    val finished = { id: Long, uri: String, r: Deletion ->
+        if (r == Deletion.Done) FileDelete.scope.launch { FileDelete.forget(app, id, uri); notifier.message("Deleted.") }
         else notifier.message("Couldn't delete that file. Try again, or delete it in the Files app.")
     }
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
@@ -145,7 +151,7 @@ internal fun HistoryScreen(padding: PaddingValues, onPlay: (HistoryEntry) -> Uni
         consentId = null; consentUri = null
         if (id == null || uri == null) return@rememberLauncherForActivityResult
         if (res.resultCode != Activity.RESULT_OK) notifier.message("The file wasn't deleted.")
-        else FileDelete.scope.launch { finished(id, FileDelete.afterConsent(app, Uri.parse(uri), retry)) }
+        else FileDelete.scope.launch { finished(id, uri, FileDelete.afterConsent(app, Uri.parse(uri), retry)) }
     }
     val delete = { e: HistoryEntry ->
         FileDelete.scope.launch {
@@ -153,16 +159,16 @@ internal fun HistoryScreen(padding: PaddingValues, onPlay: (HistoryEntry) -> Uni
                 is Deletion.Ask -> {
                     consentId = e.id; consentUri = e.uri; consentRetry = r.retry
                     runCatching { consent.launch(IntentSenderRequest.Builder(r.sender).build()) }
-                        .onFailure { consentId = null; consentUri = null; finished(e.id, Deletion.Failed) }
+                        .onFailure { consentId = null; consentUri = null; finished(e.id, e.uri, Deletion.Failed) }
                 }
-                else -> finished(e.id, r)
+                else -> finished(e.id, e.uri, r)
             }
         }
         Unit
     }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = listPadding(padding, margin = 0.dp)) {
-        if (entries.isEmpty() && folder.isEmpty()) {
+        if (!searchShown) {
             item(key = "empty") {
                 EmptyState("No downloads yet", "Files you download appear here, ready to play. They're saved in Downloads › yt-dlp GUI.")
             }

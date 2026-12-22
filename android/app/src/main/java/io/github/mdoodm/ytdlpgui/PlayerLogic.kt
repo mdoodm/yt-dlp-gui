@@ -73,6 +73,8 @@ object Resume {
 class ResumeBook(private val max: Int = 300) {
     private data class Mark(val pos: Long, val dur: Long)
     private val map = LinkedHashMap<Long, Mark>()
+    /** Ids whose file was deleted. Ids never repeat, so a late save for one of them is dropped, not recorded. */
+    private val gone = HashSet<Long>()
 
     val size get() = map.size
 
@@ -81,6 +83,7 @@ class ResumeBook(private val max: Int = 300) {
 
     /** Records [positionMs] of [durationMs] (0 or less when unknown). Returns true when the book changed. */
     fun update(id: Long, positionMs: Long, durationMs: Long): Boolean {
+        if (id in gone) return false
         if (!Resume.usable(positionMs, durationMs)) return map.remove(id) != null
         val mark = Mark(positionMs, durationMs.coerceAtLeast(0))
         if (map[id] == mark) return false
@@ -91,6 +94,11 @@ class ResumeBook(private val max: Int = 300) {
     }
 
     fun finish(id: Long): Boolean = map.remove(id) != null
+
+    /** [id]'s file was deleted: drop its mark and ignore any later [update] for it. Returns true when the book changed. */
+    fun forget(id: Long): Boolean { gone += id; return map.remove(id) != null }
+
+    fun isForgotten(id: Long) = id in gone
 
     /** {"id": position} when the duration is unknown (the old format), else {"id": [position, duration]}. */
     fun encode(): String = JSONObject().also { o ->
@@ -135,7 +143,7 @@ object ResumePositions {
     @Synchronized fun lastPlayed(): Long? = last
 
     @Synchronized fun setLastPlayed(id: Long) {
-        if (last == id) return
+        if (last == id || book.isForgotten(id)) return
         last = id
         val f = lastFile ?: return
         runCatching { val tmp = File(f.parentFile, f.name + ".tmp"); tmp.writeText(id.toString()); tmp.renameTo(f) }
@@ -144,6 +152,18 @@ object ResumePositions {
     @Synchronized fun get(id: Long) = book.get(id)
     @Synchronized fun update(id: Long, positionMs: Long, durationMs: Long) { if (book.update(id, positionMs, durationMs)) save() }
     @Synchronized fun finish(id: Long) { if (book.finish(id)) save() }
+
+    /**
+     * [id]'s file was deleted: drop its position, stop it being the last played item, and ignore the saves the
+     * playback service may still make for it while it handles the removal.
+     */
+    @Synchronized fun forget(id: Long) {
+        if (book.forget(id)) save()
+        if (last == id) {
+            last = null
+            lastFile?.let { runCatching { it.delete() } }
+        }
+    }
 
     private fun save() {
         val f = file ?: return
