@@ -35,4 +35,13 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 The release APK is unsigned until you sign it; Android will not install an unsigned APK. Set `YTDLPGUI_KEYSTORE` to your own keystore and `build.sh` asks for its password.
 
+Release builds are shrunk with R8 (`isMinifyEnabled` and `isShrinkResources`); the keep rules for youtubedl-android, Jackson and commons-compress are in `app/proguard-rules.pro`, and `app/build/outputs/mapping/release/mapping.txt` turns an obfuscated crash trace back into names. To try the minified code on an x86_64 emulator or Waydroid without the release key:
+
+```sh
+./build.sh assembleMinified   # app/build/outputs/apk/minified/app-minified.apk: release code, debug key, arm64 + x86_64
+./build.sh assembleRelease -Pytdlpgui.extraAbi=x86_64   # or: the real release build with x86_64 added
+```
+
+The `minified` APK uses the same application ID and the debug key, so it installs over a debug build (not over a release-signed one).
+
 By [mdoodm](https://github.com/mdoodm).

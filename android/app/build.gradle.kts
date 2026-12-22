@@ -31,6 +31,11 @@ android {
         }
     }
 
+    // Opt-in extra ABIs for the release build, e.g. ./build.sh assembleRelease -Pytdlpgui.extraAbi=x86_64
+    // to try the minified release on an x86_64 emulator. Comma separated; off by default.
+    val extraAbis = providers.gradleProperty("ytdlpgui.extraAbi").orNull
+        ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+
     buildTypes {
         debug {
             // arm64 for real phones (Galaxy A54 5G), x86_64 so it also runs in Waydroid and emulators.
@@ -38,8 +43,21 @@ android {
         }
         release {
             signingConfig = signingConfigs.findByName("release")
-            ndk { abiFilters += "arm64-v8a" }   // the Galaxy A54 5G is arm64 only
-            isMinifyEnabled = false             // the bundled Python runtime is looked up by name; keep it simple
+            ndk { abiFilters += listOf("arm64-v8a") + extraAbis }   // the Galaxy A54 5G is arm64 only
+            // R8 shrinks the ~28 MB of dex; the keep rules for youtubedl-android and Jackson are in proguard-rules.pro.
+            // yt-dlp's Python, ffmpeg and aria2c are files in lib*.so, so shrinking does not touch them.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+        // Same R8/minified code as release, but signed with the debug key and with x86_64 added, so it installs
+        // on an emulator or Waydroid: ./build.sh assembleMinified -> app/build/outputs/apk/minified/app-minified.apk
+        create("minified") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            isDebuggable = false
+            ndk { abiFilters.clear(); abiFilters += listOf("arm64-v8a", "x86_64") }
+            matchingFallbacks += "release"
         }
     }
     compileOptions {

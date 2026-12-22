@@ -1,6 +1,7 @@
 name: CI
 
 # Runs the smoke test on Linux and Windows, then builds the Windows zip with build.bat.
+# The android job runs the Android unit tests and an unsigned, R8-minified release build.
 # release.sh starts this on a release tag and downloads the zip from the run. Nothing here
 # publishes anything, because release files are signed on the maintainer's own machine.
 on:
@@ -25,7 +26,11 @@ jobs:
       - name: Smoke test (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -qq
+          # The runner image ships third-party apt repos (Microsoft, etc.) that sometimes break
+          # ("403 Forbidden", "no longer signed") and fail apt-get update. We only need Ubuntu's
+          # own python3-tk and xvfb, so drop those repos and retry the update once if it still fails.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update -qq || { sleep 15; sudo apt-get update -qq; } || true
           sudo apt-get install -y -qq python3-tk xvfb
           xvfb-run -a python3 tests/smoke_test.py
 
@@ -80,3 +85,41 @@ jobs:
           name: yt-dlp-GUI-win64
           path: dist/yt-dlp-GUI-win64.zip
           if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v7
+
+      # Same JDK as build.sh's container (eclipse-temurin:21-jdk). setup-java's own Gradle cache
+      # (actions/cache) is used rather than gradle/actions/setup-gradle@v6, whose caching component
+      # is under separate proprietary terms.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle.kts
+            android/gradle/libs.versions.toml
+            android/gradle/wrapper/gradle-wrapper.properties
+
+      - name: Unit tests
+        run: ./gradlew --no-daemon testDebugUnitTest
+
+      # No keystore here (YTDLPGUI_KEYSTORE is unset), so this is unsigned. It runs R8 with
+      # proguard-rules.pro, which catches missing keep/dontwarn rules before a release.
+      - name: Minified release build
+        run: ./gradlew --no-daemon assembleRelease
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: android-reports
+          path: |
+            android/app/build/reports/
+            android/app/build/outputs/mapping/release/missing_rules.txt
+          if-no-files-found: ignore
