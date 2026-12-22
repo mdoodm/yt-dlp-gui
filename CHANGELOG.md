@@ -2,6 +2,19 @@
 
 Desktop versions are tagged `vX.Y.Z` (Windows, Linux script and Flatpak). The Android app has its own version, tagged `android-vX.Y.Z`.
 
+## Android 1.5.0
+
+### Added
+- **Search and filter History.** A search box finds downloads by title or file name, and the All, Audio and Video buttons narrow the list. Back clears the search.
+- **Delete file.** History's menu can now delete a file from your phone, after a confirmation. Files another app saved ask for Android's permission first.
+- **Sleep timer.** In the player, stop playback after 15, 30 or 45 minutes, an hour, or at the end of the current item. It fades out gently and works with the screen locked.
+- **Play when it's done.** When you share a link, or add one on the Queue, you can choose to play it as soon as it's saved. If the app isn't open you get a "Ready to play" notification instead.
+
+### Changed
+- **Clearer versions in Settings.** The app and yt-dlp, the download engine, are now labelled separately, so it's clear which version is which.
+- **Smaller download.** The APK is about 60 MB instead of 83 MB.
+- **Large text.** With very large text sizes, Settings no longer scrolls under the status bar, History keeps its thumbnails, and the mini-player stays compact.
+
 ## Android 1.4.0
 
 ### Added
