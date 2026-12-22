@@ -17,6 +17,7 @@ import io.github.mdoodm.ytdlpgui.ui.FieldLabel
 import io.github.mdoodm.ytdlpgui.ui.KeyButton
 import io.github.mdoodm.ytdlpgui.ui.OptionChip
 import io.github.mdoodm.ytdlpgui.ui.Space
+import io.github.mdoodm.ytdlpgui.ui.SwitchRow
 
 /*
  * The add-link controls shared by the Queue composer and the share sheet (ShareActivity): quality chips, then a
@@ -47,7 +48,8 @@ internal fun ChoicePicker(choice: Choice, onChange: (Choice) -> Unit) {
 
 /**
  * "Quality" chips and the action row. [secondary] sits on the left (Paste, Open app) and the filled primary on the
- * right; the row wraps at large font sizes instead of clipping. [enabled] gates the primary.
+ * right; the row wraps at large font sizes instead of clipping. [enabled] gates the primary. A non-null [playWhenDone]
+ * adds the "Play when it's done" switch above the buttons.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -59,9 +61,14 @@ internal fun AddLinkForm(
     modifier: Modifier = Modifier,
     enabled: Boolean = linkCount > 0,
     secondary: (@Composable () -> Unit)? = null,
+    playWhenDone: Boolean? = null,
+    onPlayWhenDone: (Boolean) -> Unit = {},
 ) = Column(modifier.fillMaxWidth()) {
     FieldLabel("Quality", Modifier.padding(top = Space.M, bottom = Space.XS))
     ChoicePicker(choice, onChoice)
+    if (playWhenDone != null) Column(Modifier.padding(top = Space.S)) {
+        SwitchRow("Play when it's done", playWhenDone, onPlayWhenDone, "Opens the player once it's saved, or notifies you if the app isn't open.")
+    }
     FlowRow(
         Modifier.fillMaxWidth().padding(top = Space.M),
         horizontalArrangement = Arrangement.spacedBy(Space.S, Alignment.End),

@@ -57,6 +57,8 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         take(intent)
+        // A "Ready to play" tap, once: not again when the activity is recreated or reopened from recents.
+        if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) takePlay(intent)
         ContextCompat.registerReceiver(this, pipActions, IntentFilter().apply { addAction(ACTION_PIP_TOGGLE); addAction(ACTION_PIP_NEXT) },
             ContextCompat.RECEIVER_NOT_EXPORTED)
         addOnPictureInPictureModeChangedListener {
@@ -80,6 +82,11 @@ class MainActivity : ComponentActivity() {
         // Opening the app is seeing the finished downloads; the next notification counts from zero.
         DownloadService.finishedSeen(this)
     }
+
+    // "Play when it's done" plays at once only while this screen is resumed; otherwise it posts a notification.
+    override fun onResume() { super.onResume(); PlayWhenDone.appResumed = true }
+
+    override fun onPause() { PlayWhenDone.appResumed = false; super.onPause() }
 
     // Releasing the controller never stops playback: the service keeps playing in the background.
     override fun onStop() { super.onStop(); if (!isInPictureInPictureMode) Playback.release() }
@@ -138,7 +145,12 @@ class MainActivity : ComponentActivity() {
         private const val ACTION_PIP_NEXT = "io.github.mdoodm.ytdlpgui.PIP_NEXT"
     }
 
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); take(intent) }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); take(intent); takePlay(intent) }
+
+    /** A "Ready to play" notification was tapped: the shell plays that history entry once it is resumed. */
+    private fun takePlay(i: Intent?) {
+        PlayWhenDone.historyId(i?.action, i?.getLongExtra(PlayWhenDone.EXTRA_HISTORY_ID, -1) ?: -1)?.let { PlayWhenDone.request(it) }
+    }
 
     private fun take(i: Intent?) {
         if (i?.action == Intent.ACTION_SEND) i.getStringExtra(Intent.EXTRA_TEXT)?.let { shared.value = it }

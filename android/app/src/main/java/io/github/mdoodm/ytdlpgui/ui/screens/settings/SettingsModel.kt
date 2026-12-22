@@ -65,6 +65,23 @@ object SettingsModel {
         listOfNotNull("metadata".takeIf { metadata }, "thumbnail".takeIf { thumbnail }).joinToString(", ")
             .replaceFirstChar { it.uppercase() }.ifEmpty { "Off" }
 
+    /** The About rows' titles: named so the app's version is never mistaken for yt-dlp's, or the other way round. */
+    const val APP_TITLE = "YT-DLP GUI app"
+    const val ENGINE_TITLE = "yt-dlp (download engine)"
+
+    /** "Version 1.4.0" from "1.4.0", "v1.4.0" or "yt-dlp 2026.12.12"; null when the version isn't known. */
+    fun versionLine(raw: String?): String? {
+        var v = raw?.trim()?.removePrefix("yt-dlp")?.trim().orEmpty()
+        if (v.length > 1 && v[0] == 'v' && v[1].isDigit()) v = v.substring(1)
+        return if (v.isEmpty()) null else "Version $v"
+    }
+
+    /** The app row's notes. Each says "app", so none of them can be read as being about yt-dlp. */
+    fun appUpToDate(ago: String?): String = "The app is up to date. Checked ${ago ?: "just now"}."
+    fun appAvailable(version: String): String = "App version $version is available."
+    fun appDownloading(version: String): String = "Downloading app version $version"
+    fun appReady(version: String): String = "App version $version is ready to install."
+
     fun cookies(imported: Boolean): String = if (imported) "Imported" else "Not set"
 
     /** App update check options; null hours means Off (automatic checks disabled). */
