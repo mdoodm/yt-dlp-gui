@@ -62,6 +62,20 @@ class SleepTimerTest {
         assertEquals(0f, SleepTimer.volume(-5), 0f)
     }
 
+    @Test fun aTimeThatRanOutWhilePausedNeverPausesTheResumedPlayback() {
+        val at = SleepTimer.start(SleepChoice.MIN_15, t0)
+        val ends = t0 + 15 * 60_000L
+        // Still counting down (including mid-fade): kept as it is.
+        assertEquals(at, SleepTimer.onPlay(at, t0 + 60_000L))
+        assertEquals(at, SleepTimer.onPlay(at, ends - 1))
+        // Ran out while paused: dropped, rather than pausing the playback just started.
+        assertEquals(Sleep.Off, SleepTimer.onPlay(at, ends))
+        assertEquals(Sleep.Off, SleepTimer.onPlay(at, ends + 3_600_000L))
+        // Other states don't depend on the clock.
+        assertEquals(Sleep.Off, SleepTimer.onPlay(Sleep.Off, ends + 1))
+        assertEquals(Sleep.EndOfItem, SleepTimer.onPlay(Sleep.EndOfItem, ends + 1))
+    }
+
     @Test fun checksOftenOnlyWhileFading() {
         assertEquals(0L, SleepTimer.nextCheck(0))
         assertEquals(SleepTimer.FADE_STEP_MS, SleepTimer.nextCheck(3_000))

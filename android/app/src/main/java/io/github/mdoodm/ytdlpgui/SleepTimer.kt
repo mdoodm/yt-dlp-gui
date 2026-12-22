@@ -52,6 +52,13 @@ object SleepTimer {
     /** Milliseconds until [s] fires (never negative), or null when it doesn't fire at a set time. */
     fun remaining(s: Sleep, nowMs: Long): Long? = (s as? Sleep.At)?.let { (it.endsAtMs - nowMs).coerceAtLeast(0) }
 
+    /**
+     * The state once playback starts or resumes at [nowMs]. The countdown keeps running while paused, but a set time
+     * that ran out while paused (the check can't run while the device sleeps) is dropped instead of pausing the
+     * playback the person has just started; anything else is kept.
+     */
+    fun onPlay(s: Sleep, nowMs: Long): Sleep = if (s is Sleep.At && s.endsAtMs <= nowMs) Sleep.Off else s
+
     /** The choice to tick in the menu. */
     fun choice(s: Sleep): SleepChoice = when (s) {
         Sleep.Off -> SleepChoice.OFF
