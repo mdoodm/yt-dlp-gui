@@ -35,7 +35,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 The release APK is unsigned until you sign it; Android will not install an unsigned APK. Set `YTDLPGUI_KEYSTORE` to your own keystore and `build.sh` asks for its password.
 
-Release builds are shrunk with R8 (`isMinifyEnabled` and `isShrinkResources`); the keep rules for youtubedl-android, Jackson and commons-compress are in `app/proguard-rules.pro`, and `app/build/outputs/mapping/release/mapping.txt` turns an obfuscated crash trace back into names. To try the minified code on an x86_64 emulator or Waydroid without the release key:
+Release builds are shrunk with R8 (`isMinifyEnabled` and `isShrinkResources`); the keep rules for youtubedl-android, Jackson and commons-compress are in `app/proguard-rules.pro`, and `app/build/outputs/mapping/release/mapping.txt` turns an obfuscated crash trace back into names. `./release.sh` keeps that build's mapping as `build/release-files/mapping-<version>.txt` and in `~/.local/share/ytdlpgui-mappings/` (or `$YTDLPGUI_MAPPINGS`), since `build/` is wiped by the next release; it is never attached to a GitHub release. Decode a trace with R8's `retrace` (Android SDK `cmdline-tools`): `retrace mapping-<version>.txt trace.txt`. To try the minified code on an x86_64 emulator or Waydroid without the release key:
 
 ```sh
 ./build.sh assembleMinified   # app/build/outputs/apk/minified/app-minified.apk: release code, debug key, arm64 + x86_64
