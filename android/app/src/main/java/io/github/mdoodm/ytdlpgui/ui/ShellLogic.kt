@@ -49,10 +49,10 @@ internal data class UpdateBanner(
  * UpToDate is a success, so it never shows here (and so never in the failure colour); Idle and Checking show nothing.
  */
 internal fun updateBanner(s: UpdateState): UpdateBanner? = when (s) {
-    is UpdateState.Available -> UpdateBanner("Version ${s.rel.version} is available.", UpdateBanner.Action.Download, failed = false)
+    is UpdateState.Available -> UpdateBanner("App version ${s.rel.version} is available.", UpdateBanner.Action.Download, failed = false)
     is UpdateState.Downloading -> UpdateBanner("Downloading version ${s.rel.version}…", null, failed = false,
         percent = s.percent.coerceIn(0, 100), dismissible = false)
-    is UpdateState.Ready -> UpdateBanner("Version ${s.rel.version} is ready to install.", UpdateBanner.Action.Install, failed = false)
+    is UpdateState.Ready -> UpdateBanner("App version ${s.rel.version} is ready to install.", UpdateBanner.Action.Install, failed = false)
     is UpdateState.Failed -> UpdateBanner(s.message, UpdateBanner.Action.Retry, failed = true)
     is UpdateState.UpToDate, UpdateState.Idle, UpdateState.Checking -> null
 }

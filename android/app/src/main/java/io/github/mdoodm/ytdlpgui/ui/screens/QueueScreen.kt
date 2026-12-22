@@ -64,7 +64,9 @@ import androidx.compose.ui.unit.dp
 import io.github.mdoodm.ytdlpgui.ALL_CHOICES
 import io.github.mdoodm.ytdlpgui.Choice
 import io.github.mdoodm.ytdlpgui.DownloadService
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.mdoodm.ytdlpgui.Downloads
+import io.github.mdoodm.ytdlpgui.PlayWhenDone
 import io.github.mdoodm.ytdlpgui.EngineState
 import io.github.mdoodm.ytdlpgui.ErrorAction
 import io.github.mdoodm.ytdlpgui.Item
@@ -164,6 +166,12 @@ private object ComposerState {
     var text by mutableStateOf("")
     /** Null until the person picks one: then it follows the default from Settings. */
     var choice by mutableStateOf<Choice?>(null)
+    /** "Play when it's done" for a single link. It follows the saved preference, which the share sheet sets too. */
+    var play by mutableStateOf(Downloads.prefs.playWhenDone)
+        private set
+    fun choosePlay(on: Boolean) { play = on; Downloads.prefs.playWhenDone = on }
+    /** Reads the preference again, in case the share sheet changed it while this screen was in the background. */
+    fun syncPlay() { play = Downloads.prefs.playWhenDone }
 }
 
 /**
@@ -193,7 +201,7 @@ internal fun DownloadsScreen(
 
     fun go() {
         val text = ComposerState.text
-        val added = Downloads.add(text, choice)
+        val added = Downloads.add(text, choice, playWhenDone = ComposerState.play && PlayWhenDone.offered(findLinks(text).size))
         if (added.count == 0) {
             notice.message(if (findLinks(text).isEmpty()) "That text has no link in it." else "Those links are already in the queue.")
             return
@@ -287,6 +295,7 @@ private fun AddPanel(expandAlways: Boolean, choice: Choice, onDownload: () -> Un
     val text = ComposerState.text
     val open = expandAlways || focused || text.isNotBlank()
     val count = remember(text) { findLinks(text).size }
+    LifecycleResumeEffect(Unit) { ComposerState.syncPlay(); onPauseOrDispose { } }
     Panel(Modifier.animateContentSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
@@ -307,6 +316,8 @@ private fun AddPanel(expandAlways: Boolean, choice: Choice, onDownload: () -> Un
                 choice = choice, onChoice = { ComposerState.choice = it }, linkCount = count, onDownload = onDownload,
                 enabled = text.isNotBlank(),
                 secondary = { OutlineKey("Paste", onPaste) },
+                playWhenDone = ComposerState.play.takeIf { PlayWhenDone.offered(count) },
+                onPlayWhenDone = ComposerState::choosePlay,
             )
         }
     }

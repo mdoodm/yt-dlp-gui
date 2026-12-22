@@ -217,7 +217,8 @@ internal fun Root(shared: MutableState<String?>, inPip: State<Boolean>) = Provid
                 composable(Tab.Settings.route) {
                     TabPane(pad.value) { p ->
                         SettingsScreen(p, openSection = settingsRequest.value,
-                            onSectionOpened = { settingsRequest.value = null })
+                            onSectionOpened = { settingsRequest.value = null },
+                            onSectionChanged = { scroll.state.heightOffset = 0f; scroll.state.contentOffset = 0f })
                     }
                 }
             }

@@ -74,8 +74,11 @@ import kotlinx.coroutines.delay
  * [onSectionOpened] then tells the caller to clear its request, so it is applied once.
  */
 @Composable
-internal fun SettingsScreen(padding: PaddingValues, openSection: SettingsSection? = null, onSectionOpened: () -> Unit = {}) {
+internal fun SettingsScreen(padding: PaddingValues, openSection: SettingsSection? = null, onSectionOpened: () -> Unit = {},
+                            onSectionChanged: () -> Unit = {}) {
     var section by rememberSaveable { mutableStateOf(openSection) }
+    // Lets the shell bring its collapsed app bar back, so a sub-screen never opens without its title.
+    LaunchedEffect(section) { onSectionChanged() }
     LaunchedEffect(openSection) { if (openSection != null) { section = openSection; onSectionOpened() } }
     BackHandler(enabled = section != null) { section = null }
     // Bumped by "Reset download options" so every remembered value is read again from the prefs.
