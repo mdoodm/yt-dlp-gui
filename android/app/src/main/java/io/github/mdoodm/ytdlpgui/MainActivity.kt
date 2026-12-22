@@ -147,9 +147,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); take(intent); takePlay(intent) }
 
-    /** A "Ready to play" notification was tapped: the shell plays that history entry once it is resumed. */
+    /**
+     * A "Ready to play" notification was tapped: the shell plays that history entry once it is resumed. This activity
+     * is exported, so only an id the app itself notified about is honoured, and only once.
+     */
     private fun takePlay(i: Intent?) {
-        PlayWhenDone.historyId(i?.action, i?.getLongExtra(PlayWhenDone.EXTRA_HISTORY_ID, -1) ?: -1)?.let { PlayWhenDone.request(it) }
+        PlayWhenDone.historyId(i?.action, i?.getLongExtra(PlayWhenDone.EXTRA_HISTORY_ID, -1) ?: -1)
+            ?.takeIf { PlayWhenDone.claim(this, it) }?.let { PlayWhenDone.request(it) }
     }
 
     private fun take(i: Intent?) {

@@ -228,6 +228,16 @@ fun serviceNeeded(items: List<Item>): Boolean =
     items.any { it.state == State.RUNNING || (it.state == State.QUEUED && (it.wait != Wait.WIFI || it.mobileDataOk)) }
 
 /** The first id for new history entries: after every id already used, so two runs can never collide. Pure. */
+/**
+ * A value yt-dlp wrote with --print-to-file (one line per video). Null when nothing was written, the field was
+ * missing ("NA"), or several videos were saved (a playlist row keeps its own name).
+ */
+internal fun printedValue(text: String?): String? =
+    text?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }?.singleOrNull()?.takeIf { it != "NA" }
+
+/** The entry "Play when it's done" plays: the first playable file in download order (added so it ends up on top). */
+internal fun firstPlayable(entries: List<HistoryEntry>): HistoryEntry? = entries.firstOrNull { MediaKind.playable(it.name) }
+
 fun firstHistoryId(now: Long, existing: List<HistoryEntry>): Long = maxOf(now, (existing.maxOfOrNull { it.id } ?: 0L) + 1)
 
 /** Writes [text] to [file] through a temporary file and a rename, so a crash mid-write never leaves half a file. */
@@ -382,20 +392,35 @@ object Downloads {
     /** Starts what can start; if yt-dlp had failed, new or retried rows try starting it again rather than failing at once. */
     private fun kick() { if (_engineState.value is EngineState.Failed) restartEngine() else pump() }
 
+    /**
+     * The row's title and thumbnail. It waits until yt-dlp is ready and not updating: right after a cold start
+     * [engineReady] is set before the start-up update replaces yt-dlp, and a fetch run then failed and was never
+     * tried again. A failed fetch is retried once; the download also records them (see [run]) in case both fail.
+     */
     private suspend fun fetchMeta(id: Long, url: String) {
-        if (!engineReady) while (!engineReady) kotlinx.coroutines.delay(500)
-        metaGate.withPermit {
-            try {
-                val req = YoutubeDLRequest(url).apply {
-                    addOption("--no-playlist")
-                    addCommands(Args.network(prefs.options(), cookiesFile.takeIf { it.exists() }?.absolutePath))
-                }
-                val info = YoutubeDL.getInstance().getInfo(req)
-                change(id) { it.copy(title = info.title, thumb = info.thumbnail) }
-                save()
-            } catch (_: Exception) { /* the title is a nicety; the download reports real errors */ }
+        repeat(META_TRIES) { attempt ->
+            while (!engineReady || _engineState.value !is EngineState.Ready) kotlinx.coroutines.delay(500)
+            val row = _items.value.firstOrNull { it.id == id } ?: return
+            if (row.title != null && row.thumb != null) return
+            val ok = metaGate.withPermit {
+                try {
+                    val req = YoutubeDLRequest(url).apply {
+                        addOption("--no-playlist")
+                        addCommands(Args.network(prefs.options(), cookiesFile.takeIf { it.exists() }?.absolutePath))
+                    }
+                    val info = YoutubeDL.getInstance().getInfo(req)
+                    change(id) { it.copy(title = info.title ?: it.title, thumb = info.thumbnail ?: it.thumb) }
+                    save()
+                    true
+                } catch (_: Exception) { false /* the title is a nicety; the download reports real errors */ }
+            }
+            if (ok) return
+            if (attempt < META_TRIES - 1) kotlinx.coroutines.delay(META_RETRY_MS)
         }
     }
+
+    private const val META_TRIES = 2
+    private const val META_RETRY_MS = 3_000L
 
     private fun change(id: Long, f: (Item) -> Item) = _items.update { l -> l.map { if (it.id == id) f(it) else it } }
 
@@ -548,9 +573,15 @@ object Downloads {
 
     private suspend fun run(id: Long, url: String, choice: Choice) {
         val dir = File(app.cacheDir, "dl/$id").apply { deleteRecursively(); mkdirs() }
+        // yt-dlp's own title and thumbnail, written beside (not in) the folder whose files are saved.
+        val titleFile = File(app.cacheDir, "dl/$id.title").apply { delete() }
+        val thumbFile = File(app.cacheDir, "dl/$id.thumb").apply { delete() }
         try {
             val cookies = cookiesFile.takeIf { it.exists() }?.absolutePath
-            val req = YoutubeDLRequest(url).apply { addCommands(Args.build(prefs.options(), choice, dir.absolutePath, cookies)) }
+            val req = YoutubeDLRequest(url).apply {
+                addCommands(Args.build(prefs.options(), choice, dir.absolutePath, cookies))
+                addCommands(listOf("--print-to-file", "%(title)s", titleFile.absolutePath, "--print-to-file", "%(thumbnail)s", thumbFile.absolutePath))
+            }
             YoutubeDL.getInstance().execute(req, id.toString()) { pct, eta, line ->
                 val status = if (pct >= 0) "%.1f%%  ETA %s".format(pct, fmtEta(eta)) else line.take(60)
                 change(id) { if (it.state == State.RUNNING) it.copy(progress = (pct / 100f).coerceIn(0f, 1f), status = status) else it }
@@ -559,10 +590,12 @@ object Downloads {
             change(id) { it.copy(status = "Saving…", progress = 1f) }
             val outs = outputs(dir)
             if (outs.isEmpty()) error("yt-dlp finished but produced no file")
+            // The info fetch may not have finished (or may have failed); fall back to what yt-dlp printed.
+            change(id) { it.copy(title = it.title ?: printedValue(readOrNull(titleFile)), thumb = it.thumb ?: printedValue(readOrNull(thumbFile))) }
             val item = _items.value.firstOrNull { it.id == id }
             val single = outs.count { it.extension.lowercase() !in SUBS } == 1
             var main: Pair<File, String>? = null
-            var firstPlayable: HistoryEntry? = null
+            val added = mutableListOf<HistoryEntry>()
             for (f in outs) {
                 // Template folders such as "%(uploader)s/" become folders under Downloads/yt-dlp GUI.
                 val sub = f.parentFile!!.relativeTo(dir).path.split('/').filter { it.isNotEmpty() }.joinToString("/") { safeFolder(it) }
@@ -573,9 +606,12 @@ object Downloads {
                 val entry = HistoryEntry(id = historyId.getAndIncrement(), url = url, title = item?.title?.takeIf { single } ?: f.nameWithoutExtension,
                     thumb = item?.thumb?.takeIf { single }, finishedAt = System.currentTimeMillis(), size = f.length(),
                     name = f.name, uri = uri, location = location, choice = choice.encode())
-                History.add(entry)
-                if (firstPlayable == null && MediaKind.playable(entry.name)) firstPlayable = entry
+                added += entry
             }
+            // History.add puts each entry on top, so add them last to first: the first file (a playlist's first
+            // item) ends up on top, and it is the one "Play when it's done" plays.
+            added.asReversed().forEach { History.add(it) }
+            val firstPlayable = firstPlayable(added)
             // The flag is used up here, so the row can't play a second time.
             change(id) { it.copy(state = State.DONE, status = "Done", savedName = main?.first?.name ?: outs.first().name, savedUri = main?.second,
                 files = outs.size, playWhenDone = false) }
@@ -589,10 +625,13 @@ object Downloads {
             }
         } finally {
             dir.deleteRecursively()
+            titleFile.delete(); thumbFile.delete()
             jobs.remove(id)
             save(); pump()
         }
     }
+
+    private fun readOrNull(f: File): String? = runCatching { f.readText() }.getOrNull()
 
     /** Finished files yt-dlp left in [dir]: media plus any separate subtitles, without temp files or leftover thumbnails. */
     private fun outputs(dir: File) = dir.walkTopDown().filter { it.isFile && it.extension.lowercase() !in SKIP }.sortedBy { it.path }.toList()

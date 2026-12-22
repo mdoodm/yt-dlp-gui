@@ -65,8 +65,43 @@ class PlayWhenDoneTest {
     }
 
     @Test fun takeIsOnce() {
-        PlayWhenDone.request(9)
-        assertEquals(9L, PlayWhenDone.take())
+        PlayWhenDone.request(9, at = 1234)
+        assertEquals(PlayWhenDone.Request(9, 1234), PlayWhenDone.take())
         assertNull(PlayWhenDone.take())
+    }
+
+    @Test fun onlyARecentRequestPlaysByItself() {
+        assertTrue(PlayWhenDone.fresh(at = 50_000, now = 50_000))
+        assertTrue(PlayWhenDone.fresh(at = 50_000, now = 50_000 + PlayWhenDone.FRESH_MS))
+        assertFalse(PlayWhenDone.fresh(at = 50_000, now = 50_001 + PlayWhenDone.FRESH_MS))
+        assertFalse(PlayWhenDone.fresh(at = 50_000, now = 50_000 + 600_000))
+        // A clock that went backwards (another boot) is never fresh.
+        assertFalse(PlayWhenDone.fresh(at = 50_000, now = 10))
+    }
+
+    @Test fun offeredIdsAreCappedToTheNewest() {
+        var set = emptySet<Long>()
+        for (id in 1L..30L) set = PlayWhenDone.withOffered(set, id)
+        assertEquals(PlayWhenDone.MAX_OFFERED, set.size)
+        assertTrue(30L in set && 11L in set)
+        assertFalse(10L in set)
+        assertEquals(setOf(5L), PlayWhenDone.withOffered(setOf(5L), 5L))
+    }
+
+    @Test fun storedIdsParseLeniently() {
+        assertEquals(setOf(1L, 42L), PlayWhenDone.parseOffered(setOf("1", "42", "x", "")))
+        assertEquals(emptySet<Long>(), PlayWhenDone.parseOffered(null))
+    }
+
+    @Test fun switchAsksForThePermissionOrExplains() {
+        val need = PlayWhenDone::switchNeed
+        assertEquals(PlayWhenDone.SwitchNeed.Nothing, need(false, false, 34, false, true))
+        assertEquals(PlayWhenDone.SwitchNeed.Nothing, need(true, true, 34, true, true))
+        assertEquals(PlayWhenDone.SwitchNeed.AskPermission, need(true, false, 34, false, true))
+        // Already asked (or refused for good): explain instead of asking again.
+        assertEquals(PlayWhenDone.SwitchNeed.ShowNote, need(true, false, 34, false, false))
+        // Permission granted but notifications switched off for the app, or no runtime permission before API 33.
+        assertEquals(PlayWhenDone.SwitchNeed.ShowNote, need(true, false, 34, true, true))
+        assertEquals(PlayWhenDone.SwitchNeed.ShowNote, need(true, false, 32, true, true))
     }
 }
