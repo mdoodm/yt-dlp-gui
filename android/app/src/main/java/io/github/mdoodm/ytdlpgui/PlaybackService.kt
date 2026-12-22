@@ -186,11 +186,22 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    /**
+     * Playback is starting: a set time that ran out while paused is dropped (see [SleepTimer.onPlay]); one still
+     * running is checked again now, since the delayed check stalls while the device sleeps.
+     */
+    private fun sleepOnPlay() {
+        val s = _sleep.value
+        val next = SleepTimer.onPlay(s, SystemClock.elapsedRealtime())
+        if (next != s) setSleep(next)
+        else if (s is Sleep.At) { main.removeCallbacks(sleepTick); main.post(sleepTick) }
+    }
+
     private val tracker = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             val p = session?.player ?: return
             main.removeCallbacks(tick)
-            if (isPlaying) main.postDelayed(tick, 1000) else { snapshot(p); saveLast() }
+            if (isPlaying) { sleepOnPlay(); main.postDelayed(tick, 1000) } else { snapshot(p); saveLast() }
         }
 
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
@@ -216,6 +227,8 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            // Play pressed: settle the timer before a stale check can run while the item is still buffering.
+            if (playWhenReady) sleepOnPlay()
             // "End of this item" has paused playback: done, so the next item plays normally after Play.
             if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM && _sleep.value == Sleep.EndOfItem) setSleep(Sleep.Off)
         }
