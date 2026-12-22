@@ -131,15 +131,19 @@ private fun ShareSheet(text: String, subject: String?, close: () -> Unit, openAp
     var choice by rememberSaveable(stateSaver = ChoiceSaver) { mutableStateOf(Downloads.prefs.defaultChoice) }
     var phase by rememberSaveable { mutableStateOf(Phase.Choose) }
     var added by rememberSaveable { mutableStateOf(0) }
+    var play by rememberSaveable { mutableStateOf(Downloads.prefs.playWhenDone) }
+    val offerPlay = PlayWhenDone.offered(share.fresh.size)
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     fun dismiss() { scope.launch { sheet.hide() }.invokeOnCompletion { close() } }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { dismiss() }
 
     fun download() {
-        added = Downloads.add(share.fresh.joinToString("\n"), choice).count
+        val playIt = offerPlay && play
+        added = Downloads.add(share.fresh.joinToString("\n"), choice, playWhenDone = playIt).count
         val p = Downloads.prefs
-        phase = if (Build.VERSION.SDK_INT >= 33 && p.notify && !p.notifyAsked && !DownloadService.canNotify(ctx)) Phase.AskNotify else Phase.Added
+        // "Play when it's done" needs a notification when the app is closed, so it asks even if download notifications are off.
+        phase = if (Build.VERSION.SDK_INT >= 33 && (p.notify || playIt) && !p.notifyAsked && !DownloadService.canNotify(ctx)) Phase.AskNotify else Phase.Added
     }
 
     LaunchedEffect(phase) {
@@ -200,6 +204,8 @@ private fun ShareSheet(text: String, subject: String?, close: () -> Unit, openAp
                         choice = choice, onChoice = { choice = it }, linkCount = share.fresh.size, onDownload = ::download,
                         modifier = Modifier.padding(top = Space.S),
                         secondary = { TextKey("Open app", openApp) },
+                        playWhenDone = play.takeIf { offerPlay },
+                        onPlayWhenDone = { play = it; Downloads.prefs.playWhenDone = it },
                     )
                 }
             }

@@ -58,6 +58,8 @@ data class Item(
     val wait: Wait? = null,
     /** One-shot "download now on mobile data" override for Wi-Fi only mode; cleared when the item is retried. */
     val mobileDataOk: Boolean = false,
+    /** Play the first playable file as soon as this link is saved ("Play when it's done"); kept in queue.json. */
+    val playWhenDone: Boolean = false,
 )
 
 /** Why a queued item is waiting. */
@@ -191,6 +193,10 @@ class Prefs(ctx: Context) {
     var finishedUnseen: Int
         get() = sp.getInt("finished_unseen", 0)
         set(v) = sp.edit().putInt("finished_unseen", v).apply()
+    /** The share sheet's "Play when it's done" switch, remembered for the next share. */
+    var playWhenDone: Boolean
+        get() = sp.getBoolean("play_when_done", false)
+        set(v) = sp.edit().putBoolean("play_when_done", v).apply()
     /** The share sheet has already asked for the notification permission once, so it doesn't ask on every share. */
     var notifyAsked: Boolean
         get() = sp.getBoolean("notify_asked", false)
@@ -357,12 +363,15 @@ object Downloads {
     /** The links in [text] as they would be queued (cleaned when "Remove tracking from links" is on). */
     fun links(text: String): List<String> = linksToAdd(text, prefs.cleanLinks).map { it.url }
 
-    /** Queues every link in [text] that isn't already waiting or running. The row, its title and yt-dlp get the cleaned link. */
-    fun add(text: String, choice: Choice = prefs.defaultChoice): Added {
+    /**
+     * Queues every link in [text] that isn't already waiting or running. The row, its title and yt-dlp get the cleaned
+     * link. [playWhenDone] marks the rows to play as soon as they are saved (see [PlayWhenDone]).
+     */
+    fun add(text: String, choice: Choice = prefs.defaultChoice, playWhenDone: Boolean = false): Added {
         val waiting = _items.value.filter { it.state == State.QUEUED || it.state == State.RUNNING }.map { it.url }.toSet()
         val fresh = linksToAdd(text, prefs.cleanLinks).filter { it.url !in waiting }
         for (link in fresh) {
-            val item = Item(id = nextId.getAndIncrement(), url = link.url, choice = choice, seen = History.has(link.url))
+            val item = Item(id = nextId.getAndIncrement(), url = link.url, choice = choice, seen = History.has(link.url), playWhenDone = playWhenDone)
             _items.update { it + item }
             scope.launch { fetchMeta(item.id, link.url) }
         }
@@ -553,6 +562,7 @@ object Downloads {
             val item = _items.value.firstOrNull { it.id == id }
             val single = outs.count { it.extension.lowercase() !in SUBS } == 1
             var main: Pair<File, String>? = null
+            var firstPlayable: HistoryEntry? = null
             for (f in outs) {
                 // Template folders such as "%(uploader)s/" become folders under Downloads/yt-dlp GUI.
                 val sub = f.parentFile!!.relativeTo(dir).path.split('/').filter { it.isNotEmpty() }.joinToString("/") { safeFolder(it) }
@@ -560,12 +570,17 @@ object Downloads {
                 val uri = saveToDownloads(f, location)
                 if (f.extension.lowercase() in SUBS) continue   // subtitles sit next to the video; history lists the video
                 if (main == null || f.length() > main.first.length()) main = f to uri
-                History.add(HistoryEntry(id = historyId.getAndIncrement(), url = url, title = item?.title?.takeIf { single } ?: f.nameWithoutExtension,
+                val entry = HistoryEntry(id = historyId.getAndIncrement(), url = url, title = item?.title?.takeIf { single } ?: f.nameWithoutExtension,
                     thumb = item?.thumb?.takeIf { single }, finishedAt = System.currentTimeMillis(), size = f.length(),
-                    name = f.name, uri = uri, location = location, choice = choice.encode()))
+                    name = f.name, uri = uri, location = location, choice = choice.encode())
+                History.add(entry)
+                if (firstPlayable == null && MediaKind.playable(entry.name)) firstPlayable = entry
             }
-            change(id) { it.copy(state = State.DONE, status = "Done", savedName = main?.first?.name ?: outs.first().name, savedUri = main?.second, files = outs.size) }
+            // The flag is used up here, so the row can't play a second time.
+            change(id) { it.copy(state = State.DONE, status = "Done", savedName = main?.first?.name ?: outs.first().name, savedUri = main?.second,
+                files = outs.size, playWhenDone = false) }
             _batchDone.update { it + 1 }
+            if (item?.playWhenDone == true) PlayWhenDone.finished(app, firstPlayable)
         } catch (e: Exception) {
             val cur = _items.value.firstOrNull { it.id == id }
             if (cur?.state == State.RUNNING) {
@@ -681,7 +696,7 @@ object Downloads {
             arr.put(JSONObject().put("id", it.id).put("url", it.url).put("title", it.title).put("thumb", it.thumb)
                 .put("state", it.state.name).put("name", it.savedName).put("uri", it.savedUri)
                 .put("choice", it.choice.encode()).put("seen", it.seen).put("files", it.files)
-                .put("error", it.failure?.raw).put("errorKind", it.failure?.kind?.name))
+                .put("error", it.failure?.raw).put("errorKind", it.failure?.kind?.name).put(PlayWhenDone.JSON_KEY, it.playWhenDone))
         }
         runCatching { writeAtomically(File(app.filesDir, "queue.json"), arr.toString()) }
         Unit
@@ -713,6 +728,7 @@ object Downloads {
                     seen = o.optBoolean("seen"),
                     files = o.optInt("files"),
                     failure = failure,
+                    playWhenDone = PlayWhenDone.read(o),
                 )
             }
             nextId.updateAndGet { maxOf(it, (_items.value.maxOfOrNull { i -> i.id } ?: 0L) + 1) }

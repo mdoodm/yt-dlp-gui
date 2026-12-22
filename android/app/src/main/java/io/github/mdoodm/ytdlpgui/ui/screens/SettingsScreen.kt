@@ -8,10 +8,8 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -32,7 +30,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.mdoodm.ytdlpgui.Downloads
 import io.github.mdoodm.ytdlpgui.EngineState
@@ -64,7 +61,7 @@ import io.github.mdoodm.ytdlpgui.ui.screens.settings.SponsorBlockSettings
 import io.github.mdoodm.ytdlpgui.ui.screens.settings.SubScreenHeader
 import io.github.mdoodm.ytdlpgui.ui.screens.settings.SubtitlesSettings
 import io.github.mdoodm.ytdlpgui.ui.screens.settings.TopRow
-import io.github.mdoodm.ytdlpgui.ui.screens.settings.listPadding
+import io.github.mdoodm.ytdlpgui.ui.screens.settings.SettingsList
 import io.github.mdoodm.ytdlpgui.ui.rememberNotifier
 import kotlinx.coroutines.delay
 
@@ -96,7 +93,7 @@ internal fun SettingsScreen(padding: PaddingValues, openSection: SettingsSection
 private fun SubScreen(padding: PaddingValues, section: SettingsSection, onBack: () -> Unit, onReset: () -> Unit) {
     // A fresh list per section, so each sub-screen opens at its top.
     key(section) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = listPadding(padding, margin = 0.dp)) {
+        SettingsList(padding) {
             item { SubScreenHeader(section.title, onBack) }
             item {
                 when (section) {
@@ -140,7 +137,7 @@ private fun TopLevel(padding: PaddingValues, state: androidx.compose.foundation.
     var auto by remember { mutableStateOf(p.autoUpdate) }
     val showBackground = batteryOptimised()
 
-    LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = listPadding(padding, margin = 0.dp)) {
+    SettingsList(padding, state) {
         SettingsModel.groups(showBackground).forEach { group ->
             item(key = group.title ?: "more") {
                 SettingsGroup(null) {
@@ -203,7 +200,7 @@ private fun minuteClock(): Long {
     return now
 }
 
-/** yt-dlp: version, inline progress while updating, and an update error as a note (the old version still works). */
+/** yt-dlp, the download engine: version, inline progress while updating, and an update error as a note (the old version still works). */
 @Composable
 private fun YtDlpRow() {
     val state by Downloads.engineState.collectAsState()
@@ -212,9 +209,9 @@ private fun YtDlpRow() {
         is EngineState.Ready -> s.version
         is EngineState.Updating -> s.version
         else -> null
-    }?.removePrefix("yt-dlp ")?.ifBlank { null }
+    }.let { SettingsModel.versionLine(it) }
     ActionRow(
-        "yt-dlp",
+        SettingsModel.ENGINE_TITLE,
         action = {
             when (s) {
                 is EngineState.Failed -> OutlineKey("Try again", { Downloads.updateNow() })
@@ -242,10 +239,10 @@ private fun AppRow() {
     val notifier = rememberNotifier()
     val status by Updater.status.collectAsState()
     val s = status
-    val version = remember { Updater.currentVersion(ctx) }
+    val version = remember { SettingsModel.versionLine(Updater.currentVersion(ctx)) }
     val now = minuteClock()
     ActionRow(
-        "YT-DLP GUI",
+        SettingsModel.APP_TITLE,
         action = {
             when (s) {
                 is UpdateState.Available -> KeyButton("Download", { Updater.download(ctx, s.rel) })
@@ -258,7 +255,7 @@ private fun AppRow() {
             }
         },
     ) {
-        Text(version, style = MaterialTheme.appType.version, color = Palette.Ink2)
+        if (version != null) Text(version, style = MaterialTheme.appType.version, color = Palette.Ink2)
         val live = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
         when (s) {
             UpdateState.Idle -> SettingsModel.ago(Downloads.prefs.lastAppCheck, now)?.let { Note("Last checked $it") }
@@ -266,13 +263,13 @@ private fun AppRow() {
                 Note("Checking for updates", live)
                 LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = Space.XS), color = Palette.Signal, trackColor = Palette.Raised2)
             }
-            is UpdateState.UpToDate -> Note("You're up to date. Checked ${SettingsModel.ago(s.checkedAt, now) ?: "just now"}.", live)
-            is UpdateState.Available -> Note("Version ${s.rel.version} is available.", live)
+            is UpdateState.UpToDate -> Note(SettingsModel.appUpToDate(SettingsModel.ago(s.checkedAt, now)), live)
+            is UpdateState.Available -> Note(SettingsModel.appAvailable(s.rel.version), live)
             is UpdateState.Downloading -> {
-                Note("Downloading version ${s.rel.version}", live)
+                Note(SettingsModel.appDownloading(s.rel.version), live)
                 LinearProgressIndicator({ s.percent / 100f }, Modifier.fillMaxWidth().padding(top = Space.XS), color = Palette.Signal, trackColor = Palette.Raised2)
             }
-            is UpdateState.Ready -> Note("Version ${s.rel.version} is ready to install.", live)
+            is UpdateState.Ready -> Note(SettingsModel.appReady(s.rel.version), live)
             is UpdateState.Failed -> Note(s.message, live, color = Palette.Fail)
         }
     }

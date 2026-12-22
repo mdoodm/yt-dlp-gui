@@ -74,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -90,6 +91,7 @@ import io.github.mdoodm.ytdlpgui.MediaKind
 import io.github.mdoodm.ytdlpgui.MiniPlayer
 import io.github.mdoodm.ytdlpgui.PipPlayer
 import io.github.mdoodm.ytdlpgui.Playback
+import io.github.mdoodm.ytdlpgui.PlayWhenDone
 import io.github.mdoodm.ytdlpgui.PlayerScreen
 import io.github.mdoodm.ytdlpgui.State as DownloadState
 import io.github.mdoodm.ytdlpgui.UpdateState
@@ -157,6 +159,13 @@ internal fun Root(shared: MutableState<String?>, inPip: State<Boolean>) = Provid
     val settingsRequest = remember { mutableStateOf<SettingsSection?>(null) }
 
     val actions = remember(nav, activity, feedback) { ShellActions(nav, activity, feedback, settingsRequest) { playerOpen = true } }
+    // "Play when it's done": a finished download or a tapped "Ready to play" notification. Taken only while resumed,
+    // so playback (and its service) is only ever started from the screen in front.
+    val pendingPlay by PlayWhenDone.pending.collectAsState()
+    LifecycleResumeEffect(pendingPlay, actions) {
+        PlayWhenDone.take()?.let { id -> actions.playHistory(id) }
+        onPauseOrDispose { }
+    }
     val scroll = TopAppBarDefaults.enterAlwaysScrollBehavior()
     // Each tab starts with the app bar shown.
     LaunchedEffect(tab) { scroll.state.heightOffset = 0f; scroll.state.contentOffset = 0f }
@@ -279,6 +288,12 @@ private class ShellActions(
     /** A Done row on the Queue: play its file through its history entry. */
     fun playItem(item: Item) {
         val e = History.entries.value.firstOrNull { it.uri == item.savedUri }
+        if (e != null) play(e) else feedback.message("That download isn't in History any more.")
+    }
+
+    /** A history entry by id ("Play when it's done"); it may have been removed since. */
+    fun playHistory(id: Long) {
+        val e = PlayWhenDone.find(id, History.entries.value)
         if (e != null) play(e) else feedback.message("That download isn't in History any more.")
     }
 

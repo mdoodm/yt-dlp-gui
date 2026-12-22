@@ -68,4 +68,26 @@ class SettingsModelTest {
         assertEquals("4 days ago", SettingsModel.ago(now - 4 * 86_400_000L, now))
         assertEquals("just now", SettingsModel.ago(now + 5_000, now))
     }
+
+    @Test fun appAndEngineRowsSayWhichIsWhich() {
+        assertEquals("YT-DLP GUI app", SettingsModel.APP_TITLE)
+        assertEquals("yt-dlp (download engine)", SettingsModel.ENGINE_TITLE)
+        assertEquals("Version 1.4.0", SettingsModel.versionLine("1.4.0"))
+        assertEquals("Version 1.4.0", SettingsModel.versionLine("v1.4.0"))
+        assertEquals("Version 2026.12.12", SettingsModel.versionLine("2026.12.12"))
+        assertEquals("Version 2026.12.12", SettingsModel.versionLine("yt-dlp 2026.12.12"))
+        assertNull(SettingsModel.versionLine(""))
+        assertNull(SettingsModel.versionLine(null))
+        assertNull(SettingsModel.versionLine("yt-dlp "))
+    }
+
+    @Test fun appNotesNameTheApp() {
+        listOf(SettingsModel.appUpToDate("5 minutes ago"), SettingsModel.appAvailable("1.5.0"),
+            SettingsModel.appDownloading("1.5.0"), SettingsModel.appReady("1.5.0")).forEach {
+            assertTrue(it, it.contains("app", ignoreCase = true))
+            assertFalse(it, it.contains("yt-dlp"))
+        }
+        assertEquals("The app is up to date. Checked just now.", SettingsModel.appUpToDate(null))
+        assertEquals("App version 1.5.0 is available.", SettingsModel.appAvailable("1.5.0"))
+    }
 }

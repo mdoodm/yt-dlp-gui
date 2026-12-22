@@ -170,7 +170,7 @@ internal fun AppUpdatesSettings() {
     var auto by remember { mutableStateOf(p.appAutoUpdate) }
     var every by remember { mutableIntStateOf(p.updateEveryHours) }
     Column(Modifier.selectableGroup()) {
-        Note("How often YT-DLP GUI checks GitHub for a new version. You can always check by hand.", RowInset.padding(bottom = Space.S))
+        Note("How often YT-DLP GUI checks GitHub for a new app version. yt-dlp has its own update setting. You can always check by hand.", RowInset.padding(bottom = Space.S))
         SettingsModel.APP_UPDATE_OPTIONS.forEach { (label, hours) ->
             val selected = if (hours == null) !auto else auto && every == hours
             Row(
