@@ -92,6 +92,7 @@ import io.github.mdoodm.ytdlpgui.MiniPlayer
 import io.github.mdoodm.ytdlpgui.PipPlayer
 import io.github.mdoodm.ytdlpgui.Playback
 import io.github.mdoodm.ytdlpgui.PlayWhenDone
+import android.os.SystemClock
 import io.github.mdoodm.ytdlpgui.PlayerScreen
 import io.github.mdoodm.ytdlpgui.State as DownloadState
 import io.github.mdoodm.ytdlpgui.UpdateState
@@ -163,7 +164,11 @@ internal fun Root(shared: MutableState<String?>, inPip: State<Boolean>) = Provid
     // so playback (and its service) is only ever started from the screen in front.
     val pendingPlay by PlayWhenDone.pending.collectAsState()
     LifecycleResumeEffect(pendingPlay, actions) {
-        PlayWhenDone.take()?.let { id -> actions.playHistory(id) }
+        // A request that waited (the screen paused just as the download finished) doesn't start playback by itself
+        // much later: it offers Play instead.
+        PlayWhenDone.take()?.let { r ->
+            if (PlayWhenDone.fresh(r.at, SystemClock.elapsedRealtime())) actions.playHistory(r.historyId) else actions.offerPlay(r.historyId)
+        }
         onPauseOrDispose { }
     }
     val scroll = TopAppBarDefaults.enterAlwaysScrollBehavior()
@@ -296,6 +301,12 @@ private class ShellActions(
     fun playHistory(id: Long) {
         val e = PlayWhenDone.find(id, History.entries.value)
         if (e != null) play(e) else feedback.message("That download isn't in History any more.")
+    }
+
+    /** A late "Play when it's done": a snackbar with Play rather than starting playback unasked. */
+    fun offerPlay(id: Long) {
+        val e = PlayWhenDone.find(id, History.entries.value) ?: return
+        feedback.message(PlayWhenDone.notificationText(e), "Play", long = true) { play(e) }
     }
 
     /** The Queue's "Import cookies": Settings, straight to its Cookies sub-screen. Back returns to the top level, then the Queue. */
