@@ -22,10 +22,13 @@ data class FolderFile(val mediaId: Long, val name: String, val folder: String, v
 
 /** Pure part of [FolderMedia], covered by JVM tests. */
 object FolderScan {
-    /** Where this app saves. */
+    /** Where this app saves, and the only folder (with its subfolders) whose files are listed. */
     const val ROOT = "Download/yt-dlp GUI"
-    /** What the scan covers: all of Downloads, since older media is often kept next to the app's own folder. */
+    /** What the scan covers: all of Downloads, but files outside [ROOT] only serve to find moved ones ([relink]). */
     const val DOWNLOADS = "Download"
+
+    /** True for [ROOT] and its subfolders. MediaStore keeps the folder's case, which shared storage ignores. */
+    fun inRoot(folder: String) = (folder.trim().trim('/') + "/").startsWith("$ROOT/", ignoreCase = true)
 
     /** What the media permissions add up to. [selected] is Android 14's "limited access" to picked videos. */
     fun access(audio: Boolean, video: Boolean, selected: Boolean): MediaAccess = when {
@@ -64,14 +67,14 @@ object FolderScan {
     fun mediaId(uri: String): Long? = uri.substringAfterLast('/').toLongOrNull()
 
     /**
-     * Audio and video files that History doesn't already list, newest first, as entries the player and History rows can use.
+     * Audio and video files in [ROOT] that History doesn't already list, newest first, as entries the player and History rows can use.
      * A file and its history entry share the MediaStore id at the end of the URI, whichever collection the URI names.
      * Files whose id is in [gone] (deleted by this app) are left out, in case a scan still sees them.
      */
     fun entries(files: List<FolderFile>, history: List<HistoryEntry>, gone: Set<Long> = emptySet()): List<HistoryEntry> {
         val known = history.mapNotNull { mediaId(it.uri) }.toSet()
         return files.asSequence()
-            .filter { it.mediaId > 0 && it.mediaId !in known && it.mediaId !in gone && MediaKind.isMedia(it.name) }
+            .filter { inRoot(it.folder) && it.mediaId > 0 && it.mediaId !in known && it.mediaId !in gone && MediaKind.isMedia(it.name) }
             .distinctBy { it.mediaId }
             .sortedWith(compareByDescending<FolderFile> { it.modified }.thenBy { it.name.lowercase() })
             .map {
@@ -91,7 +94,7 @@ object FolderScan {
 enum class MediaAccess { Full, Limited, None }
 
 /**
- * Audio and video in Downloads (and its subfolders) that aren't in History: files whose history entry was
+ * Audio and video in Downloads › yt-dlp GUI (and its subfolders) that aren't in History: files whose history entry was
  * removed, and files other apps put there. Without the media read permission MediaStore only shows this app's own files.
  */
 object FolderMedia {

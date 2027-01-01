@@ -2,6 +2,11 @@
 
 Desktop versions are tagged `vX.Y.Z` (Windows, Linux script and Flatpak). The Android app has its own version, tagged `android-vX.Y.Z`.
 
+## Android 1.5.1
+
+### Fixed
+- **Only your yt-dlp GUI folder is listed again.** 1.5.0 showed audio and video from the whole Downloads folder in History, and queued it in the player. Both are back to Downloads › yt-dlp GUI and its subfolders. History still finds its own files if you move them elsewhere in Downloads.
+
 ## Android 1.5.0
 
 ### Added

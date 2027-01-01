@@ -207,14 +207,14 @@ internal fun HistoryScreen(padding: PaddingValues, onPlay: (HistoryEntry) -> Uni
                 if (e != list.last()) HorizontalDivider(Modifier.padding(start = Space.L), color = Palette.Rule)
             }
         }
-        // Other audio and video in Downloads: files taken off this list, or put there by another app.
+        // Other audio and video in the download folder: files taken off this list, or put there by another app.
         val askAccess = access != MediaAccess.Full && !filtering
         if (shownFolder.isNotEmpty() || askAccess) {
             item(key = "folder") {
                 Column(Modifier.fillMaxWidth().padding(start = Space.L, end = Space.L, top = Space.XL, bottom = Space.XS)) {
-                    Text((if (shown.isEmpty()) "In Downloads" else "Also in Downloads") + (if (shownFolder.isEmpty()) "" else " (${shownFolder.size})"), color = Palette.Ink2,
+                    Text((if (shown.isEmpty()) "In Downloads › yt-dlp GUI" else "Also in this folder") + (if (shownFolder.isEmpty()) "" else " (${shownFolder.size})"), color = Palette.Ink2,
                         style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-                    Text("Audio and video in your Downloads folder that aren't in your history.", color = Palette.Ink2,
+                    Text("Audio and video in Downloads › yt-dlp GUI that aren't in your history.", color = Palette.Ink2,
                         style = MaterialTheme.appType.meta)
                 }
             }

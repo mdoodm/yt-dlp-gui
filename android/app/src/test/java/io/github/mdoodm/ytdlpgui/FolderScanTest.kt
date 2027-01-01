@@ -67,12 +67,17 @@ class FolderScanTest {
         assertEquals(MediaAccess.None, FolderScan.access(audio = true, video = false, selected = false))
     }
 
-    @Test fun folderMetaOutsideTheAppFolder() {
+    @Test fun listsOnlyTheAppFolder() {
+        val files = listOf("Download/", "Download/Old/", "Download/yt-dlp GUI 2/", "Download/yt-dlp GUI/", "Download/yt-dlp GUI/My list/")
+            .mapIndexed { i, f -> file(i + 1L, "$i.mp4", folder = f) }
+        assertEquals(setOf(-4L, -5L), FolderScan.entries(files, emptyList()).map { it.id }.toSet())
+    }
+
+    @Test fun folderMetaOfAFileThatMovedOut() {
         val zone = ZoneId.of("UTC"); val at = 1_734_134_400_000
-        fun meta(folder: String) = HistoryFormat.folderMeta(FolderScan.entries(listOf(FolderFile(7, "x.mp3", folder, 2048, at, "content://m/7")), emptyList()).single(), at, zone, Locale.UK)
-        assertEquals("2 KB, Downloads, Today", meta("Download/"))
-        assertEquals("2 KB, Downloads \u203a Music, Today", meta("Download/Music/"))
-        assertEquals("2 KB, Downloads \u203a yt-dlp GUI 2, Today", meta("Download/yt-dlp GUI 2/"))
+        fun meta(folder: String) = HistoryFormat.folderMeta(hist(7, "content://m/7").copy(size = 2048, finishedAt = at, location = folder), at, zone, Locale.UK)
+        assertEquals("2 KB, Downloads, Today", meta("Download"))
+        assertEquals("2 KB, Downloads \u203a yt-dlp GUI 2, Today", meta("Download/yt-dlp GUI 2"))
     }
 
     @Test fun folderMetaShowsSubfolder() {
