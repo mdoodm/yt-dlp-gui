@@ -20,7 +20,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import io.github.mdoodm.ytdlpgui.fileExists
+import io.github.mdoodm.ytdlpgui.FileState
+import io.github.mdoodm.ytdlpgui.fileState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.URL
@@ -33,11 +34,20 @@ internal const val APP_LAUNCH = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACT
 
 /** Said when a downloaded file was moved or deleted in a file manager. */
 internal const val FILE_GONE = "That file was moved or deleted."
+/** Said when the file is there but Android refuses to let this app read it. */
+internal const val FILE_DENIED = "Android won't let this app read that file."
+
+/** True when [uri] can be read; otherwise says why not. */
+private fun readable(ctx: Context, uri: Uri, onMessage: (String) -> Unit): Boolean = when (fileState(ctx, uri)) {
+    FileState.Ok -> true
+    FileState.Denied -> { onMessage(FILE_DENIED); false }
+    FileState.Gone -> { onMessage(FILE_GONE); false }
+}
 
 /** "Open with…": the system chooser for a downloaded file. Problems go to [onMessage] (a snackbar). */
 internal fun openFile(ctx: Context, u: String, onMessage: (String) -> Unit) {
     val uri = Uri.parse(u)
-    if (!fileExists(ctx, uri)) { onMessage(FILE_GONE); return }
+    if (!readable(ctx, uri, onMessage)) return
     val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, ctx.contentResolver.getType(uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     runCatching { ctx.startActivity(Intent.createChooser(view, "Open with").addFlags(APP_LAUNCH)) }
         .onFailure { onMessage("No app can open this file.") }
@@ -46,7 +56,7 @@ internal fun openFile(ctx: Context, u: String, onMessage: (String) -> Unit) {
 /** Shares a downloaded file through the system share sheet. Problems go to [onMessage]. */
 internal fun shareFile(ctx: Context, u: String, title: String?, onMessage: (String) -> Unit) {
     val uri = Uri.parse(u)
-    if (!fileExists(ctx, uri)) { onMessage(FILE_GONE); return }
+    if (!readable(ctx, uri, onMessage)) return
     val send = Intent(Intent.ACTION_SEND).setType(ctx.contentResolver.getType(uri) ?: "application/octet-stream")
         .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     runCatching { ctx.startActivity(Intent.createChooser(send, title ?: "Share").addFlags(APP_LAUNCH)) }

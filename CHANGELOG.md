@@ -10,6 +10,15 @@ Desktop versions are tagged `vX.Y.Z` (Windows, Linux script and Flatpak). The An
 - **Sleep timer.** In the player, stop playback after 15, 30 or 45 minutes, an hour, or at the end of the current item. It fades out gently and works with the screen locked.
 - **Play when it's done.** When you share a link, or add one on the Queue, you can choose to play it as soon as it's saved. If the app isn't open you get a "Ready to play" notification instead.
 
+- **All of Downloads.** History's last section, now "Also in Downloads", covers your whole Downloads folder and not only yt-dlp GUI. It also lists more file types, such as M4B and MPG. Types the player can't read, such as WMV, open in another app.
+
+### Fixed
+- **Older files that wouldn't play.** When Android refuses access to a file, the app now says so and offers the permission, instead of saying the file was moved or deleted.
+- **Limited access on Android 14 and later.** If you allow only some videos, that choice now lasts, and History has a Change button to pick more.
+- **Files that moved.** History finds a file again after it was moved within Downloads or indexed again by Android.
+- **The wrong file playing.** If the file you tap can't be played, the player stops and says why, instead of jumping to the next one. It also tells you when your phone can't decode a file's picture or sound.
+- **Large folders.** Starting playback no longer looks up files on the main thread, and it queues the files around the one you tapped, not your whole library.
+
 ### Changed
 - **Clearer versions in Settings.** The app and yt-dlp, the download engine, are now labelled separately, so it's clear which version is which.
 - **Smaller download.** The APK is about 60 MB instead of 83 MB.

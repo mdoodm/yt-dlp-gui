@@ -2,12 +2,12 @@ name: CI
 
 # Runs the smoke test on Linux and Windows, then builds the Windows zip with build.bat.
 # The android job runs the Android unit tests and an unsigned, R8-minified release build on
-# pushes and pull requests (not on workflow_dispatch, see the job).
+# pushes (main and android-* branches) and pull requests (not on workflow_dispatch, see the job).
 # release.sh starts this on a release tag and downloads the zip from the run. Nothing here
 # publishes anything, because release files are signed on the maintainer's own machine.
 on:
   push:
-    branches: [main]
+    branches: [main, 'android-*']
   pull_request:
   workflow_dispatch:
 

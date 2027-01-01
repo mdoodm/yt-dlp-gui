@@ -108,6 +108,13 @@ object History {
         return removed
     }
 
+    /** Points entries at the place their file is now (see [FolderScan.relink]). */
+    fun relink(links: Map<Long, FolderFile>) {
+        if (links.isEmpty()) return
+        _entries.update { l -> l.map { e -> links[e.id]?.let { e.copy(uri = it.uri, location = it.folder.trim().trimEnd('/')) } ?: e } }
+        save()
+    }
+
     /** Undo for [remove]. */
     fun restore(r: Removed) { _entries.update { HistoryOps.restore(it, r) }; save() }
 
@@ -136,8 +143,19 @@ object History {
     }
 }
 
-/** True if the saved file can still be read (it may have been moved or deleted in a file manager). */
-fun fileExists(ctx: Context, uri: Uri) = runCatching { ctx.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false }.getOrDefault(false)
+/** Whether a saved file can be read: [Denied] means it is there but Android refuses it, [Gone] that it was moved or deleted. */
+enum class FileState { Ok, Denied, Gone }
+
+fun fileState(ctx: Context, uri: Uri): FileState = try {
+    if (ctx.contentResolver.openFileDescriptor(uri, "r")?.use { true } == true) FileState.Ok else FileState.Gone
+} catch (_: SecurityException) {
+    FileState.Denied   // MediaStore looks the file up first, so a missing one is a FileNotFoundException instead
+} catch (_: Exception) {
+    FileState.Gone
+}
+
+/** True if the saved file can still be read. */
+fun fileExists(ctx: Context, uri: Uri) = fileState(ctx, uri) == FileState.Ok
 
 /** Day headers and the metadata line for History rows. Pure (java.time only), so it is covered by JVM tests. */
 object HistoryFormat {
@@ -169,7 +187,12 @@ object HistoryFormat {
      */
     fun folderMeta(e: HistoryEntry, now: Long, zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
                    locale: java.util.Locale = java.util.Locale.getDefault()): String {
-        val sub = e.location.trim('/').removePrefix(FolderScan.ROOT).trim('/').takeIf { it.isNotEmpty() }
+        val loc = e.location.trim('/')
+        val sub = when {
+            loc == FolderScan.ROOT -> null
+            loc.startsWith(FolderScan.ROOT + "/") -> loc.removePrefix(FolderScan.ROOT + "/")
+            else -> ("Downloads" + loc.removePrefix(FolderScan.DOWNLOADS)).replace("/", " \u203a ")
+        }
         return listOfNotNull(e.size.takeIf { it > 0 }?.let(::fmtSize), sub, dayLabel(e.finishedAt, now, zone, locale)).joinToString(", ")
     }
 

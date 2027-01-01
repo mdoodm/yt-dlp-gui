@@ -10,20 +10,57 @@ import java.io.File
  * video, and how times are shown.
  */
 
-/** Media file types by extension. Anything else in history (e.g. a .description file) is not queued. */
+/**
+ * Media file types by extension. Anything else in history (e.g. a .description file) is not queued. The OTHER types are
+ * media the in-app player has no reader for: they are listed, and open in another app.
+ */
 object MediaKind {
-    private val VIDEO = setOf("mp4", "m4v", "mkv", "webm", "mov", "3gp", "ts", "flv", "avi")
-    private val AUDIO = setOf("m4a", "mp3", "opus", "ogg", "oga", "flac", "wav", "aac", "mka", "alac", "weba")
+    private val VIDEO = setOf("mp4", "m4v", "mkv", "webm", "mov", "3gp", "3g2", "ts", "mts", "m2ts", "flv", "avi", "mpg", "mpeg", "vob")
+    private val VIDEO_OTHER = setOf("wmv", "asf", "ogv", "rm", "rmvb")
+    private val AUDIO = setOf("m4a", "mp3", "opus", "ogg", "oga", "flac", "wav", "aac", "mka", "alac", "weba", "m4b", "amr", "ac3")
+    private val AUDIO_OTHER = setOf("wma", "ape", "aiff", "aif", "dsf", "wv")
 
     fun ext(name: String) = name.substringAfterLast('.', "").lowercase()
-    fun isVideo(name: String) = ext(name) in VIDEO
-    fun isAudio(name: String) = ext(name) in AUDIO
-    fun playable(name: String) = isVideo(name) || isAudio(name)
+    fun isVideo(name: String) = ext(name).let { it in VIDEO || it in VIDEO_OTHER }
+    fun isAudio(name: String) = ext(name).let { it in AUDIO || it in AUDIO_OTHER }
+    fun isMedia(name: String) = isVideo(name) || isAudio(name)
+    /** True when the in-app player can try it. */
+    fun playable(name: String) = ext(name).let { it in VIDEO || it in AUDIO }
+}
+
+/** Why an item failed, as the sentence part after its name. [code] is Media3's PlaybackException error code. */
+object PlayErrors {
+    fun reason(code: Int, denied: Boolean): String = when {
+        denied || code == 2006 -> "Android won't let this app read it"   // ERROR_CODE_IO_NO_PERMISSION
+        code == 2005 -> "it was moved or deleted"                        // ERROR_CODE_IO_FILE_NOT_FOUND
+        code in 2000..2999 -> "it couldn't be read"
+        code in 3000..3999 -> "it's damaged or in a format the player can't read"
+        code in 4000..4999 -> "this phone can't decode it"
+        else -> "the player hit an error"
+    }
+
+    /** [skipped] when the queue moves on to the next item, false when playback stops on the item that was asked for. */
+    fun message(name: String, code: Int, denied: Boolean, skipped: Boolean): String =
+        (if (skipped) "Skipped " else "Can't play ") + short(name) + ": " + reason(code, denied) + "."
+
+    /** For a file that plays only in part because the phone lacks a decoder; null when nothing is missing. */
+    fun partial(name: String, videoMissing: Boolean, audioMissing: Boolean): String? = when {
+        videoMissing && audioMissing -> "This phone can't decode ${short(name)}. Try Open with."
+        videoMissing -> "${short(name)} has no picture this player can show. Try Open with."
+        audioMissing -> "This phone can't decode the sound in ${short(name)}. Try Open with."
+        else -> null
+    }
+
+    private fun short(name: String) = "\u201c" + (if (name.length > 40) name.take(39).trimEnd() + "\u2026" else name) + "\u201d"
 }
 
 /** The play queue: playable history entries of the same kind as the start item, in history order (newest first). */
 data class PlayQueue(val items: List<HistoryEntry>, val start: Int) {
     companion object {
+        /** The most items queued before and after the start item, so a big library isn't loaded on every tap. */
+        const val BEFORE = 100
+        const val AFTER = 300
+
         /**
          * The queue for [startId]: only entries of the same kind (audio with audio, video with video), so an
          * album or podcast never runs on into a video and the other way round. Null when [startId] is not in
@@ -34,7 +71,9 @@ data class PlayQueue(val items: List<HistoryEntry>, val start: Int) {
             val video = MediaKind.isVideo(first.name)
             val items = entries.filter { MediaKind.playable(it.name) && MediaKind.isVideo(it.name) == video }
             val start = items.indexOfFirst { it.id == startId }
-            return if (start < 0) null else PlayQueue(items, start)
+            if (start < 0) return null
+            val from = (start - BEFORE).coerceAtLeast(0)
+            return PlayQueue(items.subList(from, minOf(items.size, start + AFTER + 1)).toList(), start - from)
         }
 
         /**

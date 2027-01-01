@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -14,6 +15,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -24,6 +26,8 @@ import androidx.media3.session.SessionCommands
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,6 +47,14 @@ class PlaybackService : MediaSessionService() {
     private var lastPos = 0L
     private var lastDur = 0L
     private var ticks = 0
+
+    /** Looks up files for the queue; MediaStore can be slow with a full folder. */
+    private val io = Executors.newSingleThreadExecutor()
+
+    /** The item someone asked for, until it plays: if it fails, playback stops there instead of jumping to another file. */
+    private var requested: String? = null
+    /** The item a missing decoder was already reported for. */
+    private var reportedFor: String? = null
 
     /** True while the sleep timer has turned the volume down; it goes back to full when the timer ends. */
     private var fading = false
@@ -68,6 +80,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
+        io.shutdown()
         _sleep.value = Sleep.Off
         session?.run {
             snapshot(player); saveLast()
@@ -116,29 +129,40 @@ class PlaybackService : MediaSessionService() {
         /** Resolves the ids a controller sent. Unknown ids are dropped; if none is known the request fails. */
         override fun onAddMediaItems(mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<MediaItem>):
             ListenableFuture<MutableList<MediaItem>> {
-            val items = MediaItems.resolve(this@PlaybackService, mediaItems)
-            return if (items.isEmpty()) Futures.immediateFailedFuture(UnsupportedOperationException("No such item"))
-            else Futures.immediateFuture(items.toMutableList())
+            val asked = mediaItems.toList()
+            val own = controller.packageName == packageName
+            return Futures.submit(Callable {
+                val items = MediaItems.resolve(this@PlaybackService, asked)
+                if (items.isEmpty()) {
+                    if (own) main.post { toast("That file couldn't be opened. Try again.") }
+                    throw UnsupportedOperationException("No such item")
+                }
+                items.toMutableList()
+            }, io)
         }
 
         /**
          * Play with nothing loaded (a Bluetooth or headset Play button after the queue was cleared): start the
-         * whole history again at the item played last, where it was left. Fails when there is nothing to resume.
+         * queue again at the item played last, where it was left. Fails when there is nothing to resume.
          */
         @OptIn(UnstableApi::class)
         override fun onPlaybackResumption(mediaSession: MediaSession, controller: MediaSession.ControllerInfo):
-            ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            ListenableFuture<MediaSession.MediaItemsWithStartPosition> = Futures.submit(Callable {
             val last = ResumePositions.lastPlayed()
             if (last != null && last < 0 && FolderMedia.entries.value.isEmpty()) FolderMedia.refreshNow(this@PlaybackService)
             val q = PlayQueue.resume(FolderMedia.all(), last)
-                ?: return Futures.immediateFailedFuture(UnsupportedOperationException("Nothing to resume"))
+                ?: throw UnsupportedOperationException("Nothing to resume")
             val startId = q.items[q.start].id
             val items = MediaItems.resolve(this@PlaybackService, q.items.map(MediaItems::request))
             val start = items.indexOfFirst { it.mediaId == startId.toString() }
-            if (start < 0) return Futures.immediateFailedFuture(UnsupportedOperationException("Nothing to resume"))
-            return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(items, start, ResumePositions.get(startId)))
-        }
+            if (start < 0) throw UnsupportedOperationException("Nothing to resume")
+            MediaSession.MediaItemsWithStartPosition(items, start, ResumePositions.get(startId))
+        }, io)
     }
+
+    private fun toast(text: String) = Toast.makeText(applicationContext, text, Toast.LENGTH_LONG).show()
+
+    private fun fileName(item: MediaItem?): String = FolderMedia.find(item?.mediaId?.toLongOrNull())?.name ?: "a file"
 
     private fun snapshot(p: Player) {
         val id = p.currentMediaItem?.mediaId?.toLongOrNull() ?: return
@@ -201,6 +225,7 @@ class PlaybackService : MediaSessionService() {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             val p = session?.player ?: return
             main.removeCallbacks(tick)
+            if (isPlaying) requested = null
             if (isPlaying) { sleepOnPlay(); main.postDelayed(tick, 1000) } else { snapshot(p); saveLast() }
         }
 
@@ -211,6 +236,8 @@ class PlaybackService : MediaSessionService() {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val p = session?.player ?: return
+            requested = if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) mediaItem?.mediaId else null
+            reportedFor = null
             val prev = lastId
             if (prev != null && prev.toString() != mediaItem?.mediaId) {
                 // Played to the end: start over next time. Skipped or cleared: remember where it was.
@@ -247,14 +274,31 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        /**
+         * ExoPlayer plays on without a track the phone has no decoder for, and leaves out a video track in a format it
+         * doesn't know, so a video can end up with no picture or no sound.
+         */
+        override fun onTracksChanged(tracks: Tracks) {
+            val item = session?.player?.currentMediaItem ?: return
+            if (tracks.isEmpty || item.mediaId == reportedFor) return
+            val name = fileName(item)
+            fun missing(type: Int) = tracks.containsType(type) && !tracks.isTypeSupported(type, true)
+            val noPicture = MediaKind.isVideo(name) && (!tracks.containsType(C.TRACK_TYPE_VIDEO) || missing(C.TRACK_TYPE_VIDEO))
+            val text = PlayErrors.partial(name, noPicture, missing(C.TRACK_TYPE_AUDIO)) ?: return
+            reportedFor = item.mediaId
+            toast(text)
+        }
+
         override fun onPlayerError(error: PlaybackException) {
             val p = session?.player ?: return
-            // A file moved or deleted since it was downloaded (or one that can't be decoded): skip it, never crash.
-            val missing = error.errorCode in PlaybackException.ERROR_CODE_IO_UNSPECIFIED until PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
-            Toast.makeText(applicationContext, if (missing) "Skipped a file that was moved or deleted" else "Skipped a file that can't be played",
-                Toast.LENGTH_SHORT).show()
+            // Say what went wrong. The queue moves past a bad file, but a file someone just tapped is never swapped for another.
+            val item = p.currentMediaItem
+            val denied = generateSequence<Throwable>(error) { it.cause }.take(10).any { it is SecurityException }
+            val skip = p.hasNextMediaItem() && item?.mediaId != requested
+            Log.w("Playback", "${error.errorCodeName} playing ${item?.mediaId}", error)
+            toast(PlayErrors.message(fileName(item), error.errorCode, denied, skip))
             lastId = null
-            if (p.hasNextMediaItem()) {
+            if (skip) {
                 p.seekToNextMediaItem(); p.prepare(); p.play()
             } else {
                 p.stop()

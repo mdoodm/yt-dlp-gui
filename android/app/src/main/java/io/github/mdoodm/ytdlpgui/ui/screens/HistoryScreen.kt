@@ -69,7 +69,9 @@ import io.github.mdoodm.ytdlpgui.HistoryFilter
 import io.github.mdoodm.ytdlpgui.HistoryFormat
 import io.github.mdoodm.ytdlpgui.KindFilter
 import io.github.mdoodm.ytdlpgui.MediaKind
-import io.github.mdoodm.ytdlpgui.fileExists
+import io.github.mdoodm.ytdlpgui.FileState
+import io.github.mdoodm.ytdlpgui.MediaAccess
+import io.github.mdoodm.ytdlpgui.fileState
 import io.github.mdoodm.ytdlpgui.ui.Actions
 import io.github.mdoodm.ytdlpgui.ui.EmptyState
 import io.github.mdoodm.ytdlpgui.ui.IconKey
@@ -105,16 +107,21 @@ internal fun HistoryScreen(padding: PaddingValues, onPlay: (HistoryEntry) -> Uni
     val folder by FolderMedia.entries.collectAsState()
     val ctx = LocalContext.current
     val notifier = rememberNotifier()
-    var seeOthers by remember { mutableStateOf(FolderMedia.canSeeOthers(ctx)) }
+    var access by remember { mutableStateOf(FolderMedia.access(ctx)) }
     var scans by remember { mutableIntStateOf(0) }
     // Rescan when History changes, when access is granted, and on coming back (files may have been added meanwhile).
     LifecycleResumeEffect(Unit) { scans++; onPauseOrDispose { } }
-    LaunchedEffect(entries, seeOthers, scans) { seeOthers = FolderMedia.canSeeOthers(ctx); FolderMedia.refresh(ctx) }
+    LaunchedEffect(entries, access, scans) { access = FolderMedia.access(ctx); FolderMedia.refresh(ctx) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
-        seeOthers = FolderMedia.canSeeOthers(ctx)
-        if (!seeOthers && granted.isNotEmpty()) notifier.message("To show them, allow music and audio and videos for this app in Settings.", "Settings") {
+        access = FolderMedia.access(ctx); scans++
+        if (access == MediaAccess.None && granted.isNotEmpty()) notifier.message("To show them, allow music and audio and videos for this app in Settings.", "Settings") {
             runCatching { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null))) }
         }
+    }
+    // A file Android refuses: offer the permission, unless it is granted already and wouldn't help.
+    val denied = {
+        if (access == MediaAccess.Full) notifier.message("Android won't let this app read that file. Try opening it in the Files app.")
+        else notifier.message("Android won't let this app read that file.", "Allow") { ask.launch(FolderMedia.permissions) }
     }
     var confirm by remember { mutableStateOf(false) }
 
@@ -196,30 +203,30 @@ internal fun HistoryScreen(padding: PaddingValues, onPlay: (HistoryEntry) -> Uni
                     modifier = Modifier.padding(start = Space.L, end = Space.L, top = Space.L, bottom = Space.XS).semantics { heading() })
             }
             items(list, key = { it.id }) { e ->
-                HistoryRow(e, notifier, onPlay, onBack, { deleteId = e.id }, now)
+                HistoryRow(e, notifier, onPlay, onBack, { deleteId = e.id }, denied, scans, now)
                 if (e != list.last()) HorizontalDivider(Modifier.padding(start = Space.L), color = Palette.Rule)
             }
         }
-        // Other audio and video in the download folder: files taken off this list, or put there by another app.
-        val askAccess = !seeOthers && !filtering
+        // Other audio and video in Downloads: files taken off this list, or put there by another app.
+        val askAccess = access != MediaAccess.Full && !filtering
         if (shownFolder.isNotEmpty() || askAccess) {
             item(key = "folder") {
                 Column(Modifier.fillMaxWidth().padding(start = Space.L, end = Space.L, top = Space.XL, bottom = Space.XS)) {
-                    Text((if (shown.isEmpty()) "In Downloads › yt-dlp GUI" else "Also in this folder") + (if (shownFolder.isEmpty()) "" else " (${shownFolder.size})"), color = Palette.Ink2,
+                    Text((if (shown.isEmpty()) "In Downloads" else "Also in Downloads") + (if (shownFolder.isEmpty()) "" else " (${shownFolder.size})"), color = Palette.Ink2,
                         style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-                    Text("Audio and video in Downloads › yt-dlp GUI that aren't in your history.", color = Palette.Ink2,
+                    Text("Audio and video in your Downloads folder that aren't in your history.", color = Palette.Ink2,
                         style = MaterialTheme.appType.meta)
                 }
             }
             if (askAccess) item(key = "folder-access") {
                 Row(Modifier.fillMaxWidth().padding(start = Space.L, end = Space.S), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Files other apps saved here are hidden.", color = Palette.Ink2, style = MaterialTheme.typography.bodyMedium,
+                    Text(if (access == MediaAccess.Limited) "Android only shows this app the videos you picked." else "Files saved by other apps, or before a reinstall, are hidden.", color = Palette.Ink2, style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.weight(1f))
-                    TextKey("Show them", { ask.launch(FolderMedia.permissions) })
+                    TextKey(if (access == MediaAccess.Limited) "Change" else "Show them", { ask.launch(FolderMedia.permissions) })
                 }
             }
             items(shownFolder, key = { it.id }) { e ->
-                HistoryRow(e, notifier, onPlay, onBack, { deleteId = e.id }, now)
+                HistoryRow(e, notifier, onPlay, onBack, { deleteId = e.id }, denied, scans, now)
                 if (e != shownFolder.last()) HorizontalDivider(Modifier.padding(start = Space.L), color = Palette.Rule)
             }
         }
@@ -271,24 +278,26 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, kind: KindFilter
 private fun displayTitle(e: HistoryEntry) = e.title ?: if (FolderScan.isFolderEntry(e)) e.name.substringBeforeLast('.') else e.name
 
 @Composable
-private fun HistoryRow(e: HistoryEntry, notifier: Notifier, onPlay: (HistoryEntry) -> Unit, onBack: () -> Unit, onDelete: () -> Unit, now: Long) {
+private fun HistoryRow(e: HistoryEntry, notifier: Notifier, onPlay: (HistoryEntry) -> Unit, onBack: () -> Unit, onDelete: () -> Unit,
+                       onDenied: () -> Unit, scans: Int, now: Long) {
     val ctx = LocalContext.current
     // A file found in the folder rather than downloaded: no link to download again and no history entry to remove.
     val loose = FolderScan.isFolderEntry(e)
-    // Null while checking; false when the file was moved or deleted in a file manager.
-    val exists by produceState<Boolean?>(null, e.uri) { value = withContext(Dispatchers.IO) { fileExists(ctx, Uri.parse(e.uri)) } }
-    val missing = exists == false
+    // Null while checking; checked again on coming back, since a file or a permission may have changed meanwhile.
+    val state by produceState<FileState?>(null, e.uri, scans) { value = withContext(Dispatchers.IO) { fileState(ctx, Uri.parse(e.uri)) } }
+    val missing = state == FileState.Gone
+    val refused = state == FileState.Denied
     val title = displayTitle(e)
     val playable = MediaKind.playable(e.name)
-    val canDelete = exists == true
+    val canDelete = state == FileState.Ok
 
     val remove = {
         val r = History.remove(e.id)
         notifier.undo("Removed from history.") { r?.let(History::restore) }
     }
     val gone = { if (loose) notifier.message(FILE_GONE) else notifier.message(FILE_GONE, "Remove from history", onAction = remove) }
-    val open = { if (missing) gone() else openFile(ctx, e.uri) { notifier.message(it) } }
-    val share = { if (missing) gone() else shareFile(ctx, e.uri, e.title) { notifier.message(it) } }
+    val open = { if (missing) gone() else if (refused) onDenied() else openFile(ctx, e.uri) { notifier.message(it) } }
+    val share = { if (missing) gone() else if (refused) onDenied() else shareFile(ctx, e.uri, e.title) { notifier.message(it) } }
     val again = {
         val added = Downloads.add(e.url, Choice.decode(e.choice) ?: Downloads.prefs.defaultChoice).count > 0
         notifier.message(if (added) "Added to the queue." else "Already in the queue.", "View", onAction = onBack)
@@ -296,15 +305,17 @@ private fun HistoryRow(e: HistoryEntry, notifier: Notifier, onPlay: (HistoryEntr
     val (defaultLabel, default) = when {
         missing && !loose -> "Remove from history" to remove
         missing -> "Open" to gone
+        refused -> "Allow access" to onDenied
         playable -> "Play" to { onPlay(e) }
         else -> "Open" to open
     }
     val meta = when {
         missing -> "File moved or deleted"
+        refused -> "Needs permission to open"
         loose -> HistoryFormat.folderMeta(e, now)
         else -> HistoryFormat.meta(e)
     }
-    val textColor = if (missing) Palette.Ink2 else Palette.Ink
+    val textColor = if (missing || refused) Palette.Ink2 else Palette.Ink
     val thumb = e.thumb ?: e.uri.takeIf { loose && !missing }
 
     val rowModifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(MaterialTheme.shapes.medium)
@@ -324,7 +335,7 @@ private fun HistoryRow(e: HistoryEntry, notifier: Notifier, onPlay: (HistoryEntr
     val menu = @Composable {
         OverflowMenu(
             listOfNotNull(
-                MenuAction("Play", { onPlay(e) }).takeIf { playable && !missing },
+                MenuAction("Play", { onPlay(e) }).takeIf { playable && !missing && !refused },
                 MenuAction("Open with…", open),
                 MenuAction("Share", share),
                 MenuAction("Download again", again).takeIf { !loose },

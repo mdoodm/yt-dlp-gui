@@ -45,6 +45,23 @@ class PlayQueueTest {
         assertNull(PlayQueue.build(emptyList(), 1))
     }
 
+    @Test fun bigLibraryQueuesOnlyTheNeighbours() {
+        val h = (1L..1000L).map { entry(it, "$it.mp4") }
+        val q = PlayQueue.build(h, 500)!!
+        assertEquals(PlayQueue.BEFORE + 1 + PlayQueue.AFTER, q.items.size)
+        assertEquals(500L, q.items[q.start].id)
+        assertEquals(0, PlayQueue.build(h, 1)!!.start)
+        assertEquals(1000L, PlayQueue.build(h, 1000)!!.let { it.items[it.start].id })
+    }
+
+    @Test fun errorsSayWhatWentWrong() {
+        assertEquals("Can't play \u201ca.mp4\u201d: this phone can't decode it.", PlayErrors.message("a.mp4", 4003, denied = false, skipped = false))
+        assertEquals("Skipped \u201ca.mp4\u201d: it was moved or deleted.", PlayErrors.message("a.mp4", 2005, denied = false, skipped = true))
+        assertTrue(PlayErrors.reason(2000, denied = true).contains("won't let"))
+        assertNull(PlayErrors.partial("a.mp4", videoMissing = false, audioMissing = false))
+        assertTrue(PlayErrors.partial("a.mp4", videoMissing = true, audioMissing = false)!!.contains("picture"))
+    }
+
     @Test fun mediaKinds() {
         assertTrue(MediaKind.isVideo("a.MP4")); assertTrue(MediaKind.isVideo("a.b.mkv"))
         assertTrue(MediaKind.isAudio("a.opus")); assertTrue(MediaKind.isAudio("a.m4a"))

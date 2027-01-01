@@ -427,6 +427,13 @@ object Downloads {
     private fun requeued(it: Item) = it.copy(state = State.QUEUED, progress = 0f, status = "Waiting", failure = null, wait = null, mobileDataOk = false)
     private fun failed(it: Item, why: Explained) = it.copy(state = State.FAILED, status = why.summary, failure = why, wait = null)
 
+    /** Done rows follow files that moved; [moved] maps old URIs to new ones. */
+    fun relink(moved: Map<String, String>) {
+        if (_items.value.none { it.savedUri in moved }) return
+        _items.update { l -> l.map { i -> moved[i.savedUri]?.let { i.copy(savedUri = it) } ?: i } }
+        save()
+    }
+
     /** Changes what a link downloads, as long as it hasn't started or finished. */
     fun setChoice(id: Long, c: Choice) {
         change(id) { if (it.state == State.RUNNING || it.state == State.DONE) it else it.copy(choice = c) }

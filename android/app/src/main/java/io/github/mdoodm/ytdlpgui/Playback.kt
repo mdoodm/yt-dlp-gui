@@ -93,16 +93,18 @@ object Playback {
     }
 
     /**
-     * Plays [e], queueing the whole history so next and previous work. Resumes where it was left.
+     * Plays [e], queueing its neighbours in the list so next and previous work. Resumes where it was left.
      * When the file is gone or can't be played, [onError] gets a sentence to show (the UI routes it to a snackbar).
      */
     fun play(ctx: Context, e: HistoryEntry, onError: (String) -> Unit, onStarted: () -> Unit = {}) {
         val app = ctx.applicationContext
         scope.launch {
-            if (!withContext(Dispatchers.IO) { fileExists(app, Uri.parse(e.uri)) }) { onError("That file was moved or deleted."); return@launch }
-            val q = PlayQueue.build(FolderMedia.all(), e.id) ?: run { onError("This file can't be played here."); return@launch }
+            val (found, state) = withContext(Dispatchers.IO) { FolderMedia.locate(app, e) }
+            if (state == FileState.Gone) { onError("That file was moved or deleted."); return@launch }
+            if (state == FileState.Denied) { onError("Android won't let this app read that file. Allow music and videos for it in Settings."); return@launch }
+            val q = PlayQueue.build(FolderMedia.all(), found.id) ?: run { onError("This file can't be played here."); return@launch }
             val c = await(app) ?: run { onError("The player couldn't start. Try again."); return@launch }
-            c.setMediaItems(q.items.map(MediaItems::request), q.start, ResumePositions.get(e.id))
+            c.setMediaItems(q.items.map(MediaItems::request), q.start, ResumePositions.get(found.id))
             c.prepare()
             c.play()
             onStarted()
@@ -117,7 +119,9 @@ object Playback {
         wantText = false
     }
 
-    fun togglePlay() { controller.value?.let { if (it.isPlaying) it.pause() else { if (it.playbackState == Player.STATE_ENDED) it.seekTo(0); it.play() } } }
+    fun togglePlay() { controller.value?.let { if (it.isPlaying) it.pause() else { if (it.playbackState == Player.STATE_ENDED) it.seekTo(0)
+        if (it.playbackState == Player.STATE_IDLE) it.prepare()   // stopped on a file that failed: try it again
+        it.play() } } }
 
     fun setSpeed(x: Float) { controller.value?.setPlaybackSpeed(x) }
 
@@ -195,7 +199,7 @@ object MediaItems {
     /**
      * Turns requested items into playable ones: content URI, side-car subtitles and metadata from history or the
      * folder scan ([FolderMedia]). Other ids are dropped: they have no file, and any app can send one through the
-     * exported session.
+     * exported session. Blocking (MediaStore queries), so never on the main thread.
      */
     fun resolve(ctx: Context, items: List<MediaItem>): List<MediaItem> {
         // The service can start before the UI has scanned the folder.
